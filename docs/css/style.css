@@ -140,6 +140,7 @@ button[aria-pressed="true"].ghost { border-color: var(--ink); background: var(--
 @keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(31, 111, 207, .5); } 100% { box-shadow: 0 0 0 10px rgba(31, 111, 207, 0); } }
 .quote-top { display: flex; align-items: center; gap: .45rem; font-size: .9rem; }
 .quote-top .weight-key { width: 12px; }
+.quote-name .tag { margin-right: .3rem; }
 .tag { font-size: .68rem; border: 1px solid var(--axis); border-radius: 4px; padding: 0 .3rem; color: var(--ink-2); }
 .mkt { margin-left: auto; font-size: .7rem; color: var(--ink-2); display: inline-flex; align-items: center; gap: .3rem; }
 .mkt::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-3); }
@@ -228,9 +229,13 @@ table.cells-in td:not(.empty) { animation: cellIn .45s var(--ease) both; animati
 #corr-table td { min-width: 5.2rem; }
 .optimal-wrap { margin-top: .75rem; }
 .optimal-table button { min-height: 1.8rem; padding: .15rem .5rem; font-size: .8rem; }
+.optimal-table .info { min-height: 0; padding: 0; margin-left: .35rem; font-size: 11px; vertical-align: 1px; }
 .shape { display: inline-block; width: 10px; height: 10px; margin-right: .4rem; vertical-align: -1px; background: var(--ink); }
 .shape.triangle { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-.shape.star { clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); width: 12px; height: 12px; }
+/* Same 8-ray asterisk Chart.js draws for pointStyle "star". */
+.shape.star, .shape.star::after { background: linear-gradient(var(--ink), var(--ink)) center / 100% 2px no-repeat, linear-gradient(var(--ink), var(--ink)) center / 2px 100% no-repeat; }
+.shape.star { position: relative; width: 12px; height: 12px; }
+.shape.star::after { content: ""; position: absolute; inset: 0; transform: rotate(45deg); }
 .shape.diamond { transform: rotate(45deg) scale(.8); }
 .shape.circle { border-radius: 50%; background: var(--surface); border: 2.5px solid var(--ink); }
 
