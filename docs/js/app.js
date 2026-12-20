@@ -706,9 +706,9 @@
       var card = el("article", { class: "quote" + (flash ? " flash" : ""), "aria-label": s + " quote" }, [
         el("div", { class: "quote-top" }, [
           el("span", { class: "weight-key", style: "background:" + (isBench ? css("--ink-2") : seriesColor(i)) }),
-          el("strong", { text: s }), isBench ? el("span", { class: "tag", text: "Benchmark" }) : null, status
+          el("strong", { text: s }), status
         ]),
-        el("div", { class: "quote-name", text: a.name, title: a.name }),
+        el("div", { class: "quote-name", title: a.name }, [isBench ? el("span", { class: "tag", text: "Benchmark" }) : null, a.name]),
         el("div", { class: "quote-row" }, [
           el("span", { class: "quote-price", text: money(q.price) }),
           el("span", { class: "quote-cur", text: a.currency }),
