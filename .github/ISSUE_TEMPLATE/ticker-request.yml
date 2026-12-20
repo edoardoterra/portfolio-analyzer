@@ -1,0 +1,16 @@
+name: Request a ticker
+description: Add a stock, ETF, index or crypto from Yahoo Finance to the dashboard.
+title: "[Ticker] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write the ticker exactly as Yahoo Finance shows it, for example `ASML.AS`, `NESN.SW`, `0700.HK` or `SOL-USD`.
+        A bot checks it, adds it to the dashboard within a few minutes and closes this issue.
+  - type: input
+    id: ticker
+    attributes:
+      label: Ticker
+      placeholder: ASML.AS
+    validations:
+      required: true

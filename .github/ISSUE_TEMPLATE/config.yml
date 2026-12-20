@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Open the dashboard
+    url: https://edoardoterra.github.io/portfolio-analyzer/
+    about: Live portfolio analytics on real market data.
