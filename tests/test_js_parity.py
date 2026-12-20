@@ -5,14 +5,13 @@ compares the result with the Python package. Skipped if Node is not installed.
 """
 
 import json
-
-import pandas as pd
 import math
 import shutil
 import subprocess
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from portfolio_analyzer import analysis, data, metrics, optimize, portfolio

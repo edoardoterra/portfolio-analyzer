@@ -4,6 +4,7 @@
 const fs = require("fs");
 const path = require("path");
 const E = require(path.join(__dirname, "..", "docs", "js", "engine.js"));
+const M = require(path.join(__dirname, "..", "docs", "js", "models.js"));
 
 const [command, csvPath, optsJson] = process.argv.slice(2);
 const opts = JSON.parse(optsJson || "{}");
@@ -17,6 +18,22 @@ if (command === "convert" || command === "align") {
     out = E.convertToBase(p.series, p.currency, p.base, usdPer);
   } else {
     out = E.align(p.series);
+  }
+  process.stdout.write(JSON.stringify(out));
+  process.exit(0);
+}
+
+if (["stress", "factors", "bl", "riskstats"].includes(command)) {
+  // csvPath is a JSON payload here
+  const p = JSON.parse(fs.readFileSync(csvPath, "utf8"));
+  if (command === "stress") out = M.stressTable(p.series, p.weights);
+  else if (command === "factors") out = M.regressPortfolio(p.returns, p.dates, p.payload, p.names);
+  else if (command === "bl") {
+    const v = M.viewMatrices(p.views, p.assets, p.rfA);
+    out = M.blPosterior(p.cov, p.wRef, v.P, v.Q, v.confidence, p.delta, p.tau);
+  } else {
+    out = { kupiec: M.kupiec(p.x, p.n, p.p), cdf: M.binomialCdf(p.x, p.n, p.p), zone: M.trafficLight(p.x, p.n, p.p),
+            christoffersen: M.christoffersen(p.hits) };
   }
   process.stdout.write(JSON.stringify(out));
   process.exit(0);
@@ -44,6 +61,23 @@ if (command === "analyze") {
     rolling_vol: E.rollingVolatility(sim.returns, opts.window),
     rolling_sharpe: E.rollingSharpe(sim.returns, opts.window, opts.rf),
   };
+} else if (command === "lw") {
+  out = M.ledoitWolf(E.assetReturns(sliced));
+} else if (command === "backtest") {
+  const ar = E.assetReturns(sliced);
+  const target = E.normalizeWeights(opts.weights, sliced.assets);
+  const res = M.walkForward(ar, sliced.dates.slice(1), target, opts);
+  out = { start: res.start, end: res.end, observations: res.observations, strategies: {} };
+  for (const [k, v] of Object.entries(res.strategies)) {
+    out.strategies[k] = { cagr: v.cagr, volatility: v.volatility, sharpe: v.sharpe, max_drawdown: v.max_drawdown,
+                          turnover: v.turnover, returns: v.returns, last_weights: v.weights[v.weights.length - 1][1] };
+  }
+} else if (command === "varbt") {
+  const target = E.normalizeWeights(opts.weights, sliced.assets);
+  const rp = E.simulate(sliced, target, "monthly").returns;
+  const res = M.varBacktest(rp, opts.level, opts.start || 0, opts.window, opts.garchMin, opts.refit);
+  out = { first_index: res.first_index, days: res.days, models: res.models, garch: res.garch, next: res.next,
+          forecasts: Object.fromEntries(Object.entries(res.forecasts).map(([k, v]) => [k, v.map((x) => (x === x ? x : null))])) };
 } else if (command === "frontier") {
   const ar = E.assetReturns(sliced);
   const m = E.annualizedMoments(ar);
