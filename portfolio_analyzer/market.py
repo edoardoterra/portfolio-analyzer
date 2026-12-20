@@ -32,9 +32,11 @@ META_KEYS = (
 )
 SPARK_POINTS = 96
 HISTORY_START = "2000-01-01"   # long enough for the dot-com and 2008 stress scenarios
+HISTORY_VERSION = 2            # bump to force every history to be downloaded again
+HISTORY_KEYS = ("history_fetched_at", "history_start", "history_version", "first_date", "last_date", "points", "quality")
 MAX_CUSTOM = 100               # cap on tickers added through issue requests
 SYMBOL_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.\-=^]{0,14}$")
-MOVE_LIMIT = {"crypto": 0.5, "fx": 0.1}  # one-day move flagged as suspicious; 0.35 for everything else
+MOVE_LIMIT = {"crypto": 0.5, "fx": 0.1, "^VIX": 1.5}  # by type or symbol; 0.35 for everything else
 
 
 # --------------------------------------------------------------------------- #
@@ -113,6 +115,9 @@ def history_payload(symbol: str, frame: pd.DataFrame, meta: dict, fetched_at: st
         df = df[[d.strftime("%Y-%m-%d") >= start for d in df.index]]
     adj = df["Adj Close"] if "Adj Close" in df else df["Close"]
     adj = adj.fillna(df["Close"])
+    # Yahoo's dividend adjustment can turn very old prices negative: those rows are unusable.
+    bad = (adj <= 0).to_numpy()
+    df, adj = df[~bad], adj[~bad]
     dates = pd.Index([d.strftime("%Y-%m-%d") for d in df.index])
     keep = ~dates.duplicated(keep="last")
     if keep.sum() < 2:
@@ -120,6 +125,7 @@ def history_payload(symbol: str, frame: pd.DataFrame, meta: dict, fetched_at: st
     return {
         "symbol": symbol,
         "currency": meta.get("currency"),
+        "dropped": int(bad.sum()),
         "fetched_at": fetched_at,
         "dates": list(dates[keep]),
         "close": [_sig(v) for v in df["Close"].to_numpy()[keep]],
@@ -132,11 +138,16 @@ def quality_flags(payload: dict, kind: str, now: datetime) -> list[str]:
     adj = np.asarray(payload["adjclose"], dtype=float)
     dates = payload["dates"]
     flags = []
-    if len(adj) > 1:
+    if payload.get("dropped"):
+        flags.append(f"{payload['dropped']} early days with a negative adjusted price were removed")
+    if len(adj) > 2:
         r = adj[1:] / adj[:-1] - 1.0
-        limit = MOVE_LIMIT.get(kind, 0.35)
-        for i in np.where(np.abs(r) > limit)[0][-3:]:
-            flags.append(f"One-day move of {r[i]:+.0%} on {dates[i + 1]}: check for a split or a bad price")
+        limit = MOVE_LIMIT.get(payload.get("symbol", ""), MOVE_LIMIT.get(kind, 0.35))
+        # A bad tick jumps and comes back the next day; a real crash or rally does not.
+        spikes = [i for i in range(len(r) - 1)
+                  if abs(r[i]) > limit and abs(r[i + 1]) > limit / 2 and np.sign(r[i]) != np.sign(r[i + 1])]
+        for i in spikes[-3:]:
+            flags.append(f"Price spike of {r[i]:+.0%} on {dates[i + 1]} that reverses the next day: possibly a bad price")
         recent = adj[-250:]
         run = longest = 0
         for i in range(1, len(recent)):
@@ -251,10 +262,11 @@ def update(
         # Daily history, at most once every `history_max_age_hours`.
         hist_path = out_dir / entry["file"]
         fetched = old.get("history_fetched_at")
-        fresh = fetched and hist_path.exists() and old.get("history_start") == HISTORY_START and (
+        fresh = fetched and hist_path.exists() and old.get("history_start") == HISTORY_START and \
+            old.get("history_version") == HISTORY_VERSION and (
             now - datetime.fromisoformat(fetched.replace("Z", "+00:00")) < timedelta(hours=history_max_age_hours))
         if fresh:
-            for k in ("history_fetched_at", "history_start", "first_date", "last_date", "points", "quality"):
+            for k in HISTORY_KEYS:
                 if k in old:
                     entry[k] = old[k]
         else:
@@ -265,12 +277,13 @@ def update(
                     entry["currency"] = payload["currency"]  # trust the exchange over the universe file
                 payload["currency"] = entry["currency"]
                 _write_json(hist_path, payload)
-                entry.update(history_fetched_at=stamp, history_start=HISTORY_START, first_date=payload["dates"][0],
+                entry.update(history_fetched_at=stamp, history_start=HISTORY_START, history_version=HISTORY_VERSION,
+                             first_date=payload["dates"][0],
                              last_date=payload["dates"][-1], points=len(payload["dates"]),
                              quality=quality_flags(payload, asset["type"], now))
             except Exception as exc:
                 errors.append(f"history: {exc}")
-                for k in ("history_fetched_at", "history_start", "first_date", "last_date", "points", "quality"):
+                for k in HISTORY_KEYS:
                     if k in old:
                         entry[k] = old[k]
 
