@@ -245,6 +245,7 @@ table.data td.num-neg { color: var(--down); }
 table.data td.num-pos { color: var(--up); }
 table.data .muted { color: var(--ink-3); }
 table.data td.left, table.data th.left { text-align: left; }
+#factor-table thead th:nth-child(2) { text-align: left; }
 table.data tr.highlight th, table.data tr.highlight td { font-weight: 600; }
 table.metrics tbody th { font-weight: 500; }
 table.metrics .row-label { display: flex; align-items: center; gap: .35rem; }
