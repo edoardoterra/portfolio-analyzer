@@ -1,59 +1,63 @@
 # Portfolio Analyzer
 
 [![tests](https://github.com/edoardoterra/portfolio-analyzer/actions/workflows/tests.yml/badge.svg)](https://github.com/edoardoterra/portfolio-analyzer/actions/workflows/tests.yml)
+[![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/edoardoterra/portfolio-analyzer/badges/coverage.json)](https://github.com/edoardoterra/portfolio-analyzer/actions/workflows/tests.yml)
 [![market data](https://github.com/edoardoterra/portfolio-analyzer/actions/workflows/update-data.yml/badge.svg)](https://github.com/edoardoterra/portfolio-analyzer/actions/workflows/update-data.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![live demo](https://img.shields.io/badge/demo-live-black.svg)](https://edoardoterra.github.io/portfolio-analyzer/)
+[![live demo](https://img.shields.io/badge/demo-live-14233a.svg)](https://edoardoterra.github.io/portfolio-analyzer/)
 
-Live portfolio analytics on real market data: risk, return, long-only optimization and Monte Carlo projections for any mix of 150+ stocks, ETFs, indices, currencies and crypto. A tested **Python package with a CLI**, and an **interactive dashboard** that runs the same calculations in the browser and refreshes its prices every time you open it.
+Live portfolio analytics on real market data. Build a mix of 150+ stocks, ETFs, indices, bonds, currencies and crypto, and see how it really behaves: risk and return, out-of-sample backtests of the optimizers, VaR models tested day by day, historical stress tests, Fama-French factor exposures, Black-Litterman views and Monte Carlo projections.
 
-**[Open the live dashboard →](https://edoardoterra.github.io/portfolio-analyzer/)**
+It is two things that compute the same numbers: a tested **Python package with a CLI**, and an **interactive dashboard** that runs entirely in the browser and refreshes its prices every time you open it.
 
-![Dashboard with live prices, KPIs and charts](docs/assets/screenshot.png)
+**[Open the live dashboard](https://edoardoterra.github.io/portfolio-analyzer/)**
+
+![Dashboard with the summary sentence, live prices and key metrics](docs/assets/screenshot.png)
 
 ## What it does
 
 | Area | Included |
 |---|---|
-| **Live data** | 158 assets (US and European stocks, ETFs, indices, bonds, gold, currencies, crypto), quotes every 30 minutes, 10 years of daily adjusted prices |
-| **Return** | CAGR, total return, best day, share of positive days, monthly and yearly returns |
-| **Risk** | Annualized volatility, maximum drawdown with peak, trough and recovery dates, skewness, excess kurtosis |
-| **Tail risk** | Value at Risk: historical, Gaussian and Cornish-Fisher; CVaR (Expected Shortfall) |
-| **Risk-adjusted** | Sharpe, Sortino, Calmar |
-| **Benchmark** | Any tracked asset: beta, Jensen's alpha, correlation, tracking error, information ratio, rolling beta |
-| **Currencies** | Every price converted to USD, EUR, GBP, CHF or JPY with daily exchange rates, or kept in local currencies |
-| **Portfolio construction** | Daily, monthly, quarterly rebalancing or buy and hold, with weights that drift between rebalances |
-| **Diversification** | Risk contribution per asset (Euler decomposition), diversification ratio, correlation matrix |
-| **Optimization** | Minimum variance, maximum Sharpe, risk parity, efficient frontier, optional weight cap |
-| **Simulation** | Monte Carlo projection by bootstrap of historical returns (daily or 20-day blocks) |
+| **Live data** | 158 assets plus any Yahoo Finance ticker on request; quotes every 30 minutes; daily adjusted prices since 2000; automatic checks for suspicious jumps, frozen or stale prices |
+| **Return and risk** | CAGR, volatility, maximum drawdown with recovery, skewness, kurtosis, Sharpe, Sortino, Calmar, monthly returns |
+| **Tail risk** | Historical, Gaussian and Cornish-Fisher VaR, CVaR; **VaR models backtested day by day**: historical, Gaussian, EWMA and GARCH(1,1), with Kupiec and Christoffersen tests and Basel traffic-light zones |
+| **Benchmark** | Any asset: beta, alpha, tracking error, information ratio, rolling beta |
+| **Optimization** | Minimum variance, maximum Sharpe, risk parity and efficient frontier on the sample or **Ledoit-Wolf shrunk covariance**; **Black-Litterman** with your own views and confidence |
+| **Backtest** | **Walk-forward, out-of-sample** test of five allocation rules with monthly or quarterly rebalancing and trading costs, against their in-sample promise |
+| **Stress tests** | Eleven market episodes since 2000 (dot-com, 2008, euro crisis, Covid-19, 2022 rates, 2025 tariffs…), buy and hold, in your currency |
+| **Factors** | Daily **Fama-French five factors plus momentum** regression (US or developed markets) with Newey-West t-stats and return attribution |
+| **Your money** | Positions with units, cost and purchase date: value and profit or loss split between price and exchange rate; a pinned portfolio to **compare** two mixes side by side |
+| **Currencies** | Every price converted to USD, EUR, GBP, CHF or JPY with daily exchange rates, or kept local |
+| **Simulation** | Monte Carlo by bootstrap of historical returns (daily or 20-day blocks) |
+| **Output** | Share link for every portfolio and setting, printable PDF report, JSON report, CSV series |
 
-The dashboard adds a scrolling market tape, live price cards with intraday sparklines and market status, ticker search, a shareable link for every portfolio, interactive charts (synchronized zoom and crosshair across time charts, click the efficient frontier to load a portfolio, animated transitions) and an **info point (ⓘ) on every metric, setting and chart** with a plain-language explanation, the exact formula and how to read the number.
+Every metric, setting and chart has an **info point (i)** with a plain-language explanation, the exact formula and how to read the number.
 
-![Efficient frontier with random portfolios, capital market line and optimized portfolios](docs/assets/frontier.png)
+![Efficient frontier with Ledoit-Wolf covariance, random portfolios and optimized portfolios](docs/assets/frontier.png)
 
 ## How the live data works
 
 ```
-GitHub Actions (every 30 min)                     data branch                     your browser
-┌──────────────────────────────┐   force-push   ┌──────────────────────┐  fetch  ┌─────────────────────────────┐
-│ scripts/update_market_data.py │ ─────────────► │ manifest.json        │ ──────► │ live.js: merge quote into   │
-│  yfinance → quotes (5-min)    │                │  quotes + sparklines │         │  history, convert currency, │
-│  yfinance → 10y daily history │                │ history/<TICKER>.json│         │  align dates                │
-│  (history refreshed daily)    │                │  daily adjusted close│         │ engine.js: every metric     │
-└──────────────────────────────┘                └──────────────────────┘         │ charts.js: interactive plots│
-                                                                                  └─────────────────────────────┘
+GitHub Actions                                   data branch                         your browser
+┌───────────────────────────────┐  force-push  ┌─────────────────────────┐  fetch  ┌──────────────────────────────┐
+│ update-data.yml, every 30 min │ ───────────► │ manifest.json           │ ──────► │ live.js    load, convert,    │
+│  yfinance: quotes (5-min)     │              │  quotes, data checks    │         │            align             │
+│  yfinance: daily since 2000   │              │ history/<TICKER>.json   │         │ engine.js  metrics           │
+│  Ken French: factors (daily)  │              │ factors/us.json …       │         │ models.js  backtest, GARCH,  │
+│ request-ticker.yml, on issue  │              │ custom.json (requests)  │         │            factors, BL …     │
+└───────────────────────────────┘              └─────────────────────────┘         └──────────────────────────────┘
 ```
 
-- **No server.** `.github/workflows/update-data.yml` downloads prices from Yahoo Finance (through the open-source [yfinance](https://github.com/ranaroussi/yfinance) library) and publishes them as static JSON files on the `data` branch. The page reads them from `raw.githubusercontent.com` every time it opens and checks for new data every 5 minutes while it stays open.
-- **Always current.** The latest quote is appended to each daily history, so the last point of every chart is at most about 30 minutes old (plus the delay of each exchange on Yahoo Finance).
-- **Small and safe.** The `data` branch always holds one commit, amended on every run, so the repository does not grow. If the source is down, assets keep their last data and are marked stale; a total outage never overwrites good data.
-- **Fallback.** If live data cannot be loaded, the page says so and runs on simulated sample prices. You can also upload your own CSV.
+- **No server.** Workflows download prices from Yahoo Finance (through [yfinance](https://github.com/ranaroussi/yfinance)) and factors from the [Kenneth R. French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html), and publish static JSON on the `data` branch. The page reads it on every visit and checks for new prices every 5 minutes.
+- **Any ticker.** Search for a ticker that is not tracked and the page offers a link to a GitHub issue form. A workflow checks the ticker on Yahoo Finance, adds it, answers on the issue and closes it; it is in the search a few minutes later. The issue text is never placed in a shell command.
+- **Self-monitoring.** If fewer than 90% of the assets refresh, the workflow opens an issue (and closes it when updates work again). It also keeps its own schedule enabled, since GitHub pauses scheduled workflows after 60 days without activity.
+- **Small and safe.** The `data` branch always holds a single amended commit. Failed assets keep their last data and are marked stale; a total outage never overwrites good data. If live data cannot be loaded, the page runs on simulated sample prices, or on your own CSV.
 
 ## Quick start
 
 ### In the browser
 
-Open the [live dashboard](https://edoardoterra.github.io/portfolio-analyzer/). Search for tickers in the side panel, set weights, pick a currency and a benchmark, and use **Copy share link** to send the exact portfolio to someone.
+Open the [live dashboard](https://edoardoterra.github.io/portfolio-analyzer/). Search tickers in the side panel, set weights, pick a currency and a benchmark, and explore the tabs. **Copy share link** sends the exact portfolio; **Save report as PDF** prints the overview, risk and stress tabs.
 
 ### Python
 
@@ -62,56 +66,46 @@ git clone https://github.com/edoardoterra/portfolio-analyzer.git
 cd portfolio-analyzer
 pip install -e ".[dev,live]"
 
-# Live data from Yahoo Finance, converted to euros
+# Live data from Yahoo Finance in euros, with the advanced sections
 portfolio-analyzer --tickers SPY,EFA,TLT,GLD --weights SPY=0.4,EFA=0.2,TLT=0.25,GLD=0.15 \
-  --period 10y --currency EUR --benchmark SPY
+  --period max --currency EUR --benchmark SPY --backtest --var-test --stress
 
 # Or any CSV of daily prices
 portfolio-analyzer examples/sample_prices.csv --optimize max-sharpe --max-weight 0.6 --json report.json
 ```
 
-Other options: `--optimize max-sharpe|min-variance|risk-parity`, `--rebalance daily|monthly|quarterly|none`, `--risk-free 0.03`, `--var-level 0.99`, `--start/--end YYYY-MM-DD`.
-
 As a library:
 
 ```python
-from portfolio_analyzer import analyze, market, bootstrap_paths, fan, simulate
+import numpy as np
+from portfolio_analyzer import analyze, backtest, covariance, market, riskmodels, stress
 
-prices = market.prices_from_yahoo(["SPY", "TLT", "GLD", "VWCE.DE"], period="5y", base="EUR")
+prices = market.prices_from_yahoo(["SPY", "TLT", "GLD", "VWCE.DE"], period="max", base="EUR")
 report = analyze(prices, {"SPY": 0.4, "TLT": 0.3, "GLD": 0.1, "VWCE.DE": 0.2}, rebalance="quarterly", rf=0.02)
-report["summary"]["Portfolio"]["sharpe"]
-report["optimal"]["risk_parity"]["weights"]
 
-returns, held_weights = simulate(prices, {"SPY": 0.6, "TLT": 0.4}, "none")
-bands = fan(bootstrap_paths(returns, years=5, block=20))["bands"]   # 5th..95th percentiles
+w = np.array([0.4, 0.3, 0.1, 0.2])
+returns = prices.pct_change().dropna()
+cov, delta = covariance.ledoit_wolf(returns.to_numpy())             # shrunk covariance and intensity
+oos = backtest.walk_forward(returns, w, lookback=504)               # out-of-sample rules
+var = riskmodels.var_backtest((returns @ w).to_numpy(), level=0.99)  # Kupiec, Christoffersen, zones
+crises = stress.stress_table({c: prices[c] for c in prices}, report["weights"])
 ```
 
 ### Run the dashboard locally
 
 ```bash
-python scripts/update_market_data.py --out docs/dev-data --simulate   # simulated prices, same format as live
+python scripts/update_market_data.py --out docs/dev-data --simulate   # simulated prices and factors, live format
 python -m http.server --directory docs 8000
 # open http://localhost:8000/index.html?data=dev-data/
 ```
 
-## Input format for your own data
-
-A CSV with a date column (`YYYY-MM-DD`) followed by one column of daily prices per asset (up to 8), comma or semicolon separated. Use prices adjusted for dividends and splits. Rows where any asset has no price are dropped.
-
-```
-Date,EQUITY,BONDS,COMMODITY,GROWTH
-2021-01-04,100.0,100.0,100.0,100.0
-2021-01-05,100.2645,100.1669,99.3673,98.8742
-```
-
-`examples/sample_prices.csv` is **simulated** (see `scripts/make_sample_data.py`).
-
 ## Design
 
-- **One set of formulas, two implementations.** `portfolio_analyzer/` (Python, NumPy/pandas/SciPy) is the reference. `docs/js/engine.js` is a dependency-free port used by the dashboard. `tests/test_js_parity.py` runs the JavaScript engine in Node on the same data and checks that every number matches Python (to 1e-9 for the metrics), including currency conversion and date alignment, and that the JavaScript optimizer lands on SciPy's optimum.
+- **One set of formulas, two implementations.** `portfolio_analyzer/` (Python, NumPy/pandas/SciPy) is the reference. `docs/js/engine.js` and `docs/js/models.js` are dependency-free ports used by the dashboard. The parity tests run them in Node on the same data and check that every number matches Python: metrics to 1e-9, Ledoit-Wolf, GARCH, VaR forecasts and backtests, stress tests, factor regressions and Black-Litterman exactly; optimizer-based results to solver precision.
+- **Deterministic GARCH.** The GARCH(1,1) estimates come from a fixed pattern search with variance targeting, the same steps in both languages, so the browser and Python agree to the last digit.
+- **Honest optimization.** The Optimize tab shows what hindsight promises; the Backtest tab shows what the same rules deliver when they only see the past. Ledoit-Wolf shrinkage is the default for the optimizers.
 - **Conventions:** 252 periods per year; per-period risk-free rate `(1 + rf)^(1/252) − 1`; sample standard deviation; population skewness and kurtosis; linear-interpolation quantiles; adjusted closes (total return).
-- **Optimizers:** SciPy SLSQP in Python. In the browser, an accelerated projected-gradient solver (FISTA with restart) on the capped simplex, a sweep over risk aversion for the frontier, and a golden-section search for the tangency portfolio. Risk parity uses the same cyclical coordinate descent in both.
-- **Charts:** Chart.js with small custom plugins (linked crosshair, drawdown band, collision-free labels, VaR lines, reveal animation) and chartjs-plugin-zoom, all bundled in `docs/vendor/` so the page has no runtime dependency on a CDN. Colors come from a colorblind-checked palette; animations turn off when the system asks for reduced motion.
+- **Interface:** a research-note layout (IBM Plex Sans and Newsreader, bundled), Chart.js with small custom plugins and synchronized zoom, a colorblind-checked palette, keyboard-accessible tabs and info points, reduced motion respected, light and dark themes. Everything is bundled in `docs/vendor/`: no CDN at runtime.
 
 Every formula is in [`STUDY_GUIDE.md`](STUDY_GUIDE.md) and in the Methodology section of the dashboard.
 
@@ -119,39 +113,46 @@ Every formula is in [`STUDY_GUIDE.md`](STUDY_GUIDE.md) and in the Methodology se
 
 ```
 portfolio_analyzer/      Python package
-  data.py                CSV loading and validation
   metrics.py             return, risk, tail-risk and benchmark metrics
   portfolio.py           rebalancing, risk contributions, rolling and monthly views
   optimize.py            min variance, max Sharpe, risk parity, efficient frontier
+  covariance.py          sample and Ledoit-Wolf (constant correlation) covariance
+  backtest.py            walk-forward out-of-sample backtest with costs
+  riskmodels.py          EWMA, GARCH(1,1), VaR forecasts, Kupiec, Christoffersen, traffic light
+  stress.py              historical stress scenarios
+  factors.py             Fama-French data and Newey-West factor regression
+  blacklitterman.py      implied returns and posterior with views
   simulation.py          bootstrap Monte Carlo
-  market.py              tracked universe, Yahoo Finance downloads, currency conversion, alignment
-  analysis.py            one call that returns the full report as JSON-ready data
-  cli.py                 command-line interface
-  data/universe.json     the 158 tracked assets
+  market.py              universe, Yahoo Finance downloads, data checks, ticker requests, currencies
+  analysis.py, cli.py    one-call report and command-line interface
 docs/                    the dashboard (GitHub Pages)
-  js/engine.js           calculations     js/live.js     data loading
-  js/charts.js           charts           js/app.js      interface
-  js/info.js             info points      vendor/        Chart.js, zoom plugin, Hammer.js
-scripts/                 market data updater, sample data generator
-tests/                   pytest suite, including the Python/JavaScript parity tests
-.github/workflows/       tests, and the 30-minute market data update
+  js/engine.js  js/models.js  js/live.js  js/charts.js  js/sections.js  js/app.js  js/info.js
+scripts/                 market data updater, ticker request handler, sample data
+tests/                   unit, parity (Python vs JavaScript) and browser end-to-end tests
+.github/workflows/       tests, market data, ticker requests, release
 ```
 
 ## Tests
 
 ```bash
-pytest -v
+pytest                      # 84 unit and parity tests
+pytest -m e2e tests/e2e     # 5 browser tests (pip install -e ".[e2e]" && playwright install chromium)
+ruff check . && mypy        # style and types
 ```
 
-55 tests: known-value checks for every metric, rebalancing behavior, optimizer properties (minimum variance beats 3,000 random portfolios, risk parity equalizes contributions, caps are respected), the market data pipeline with a fake provider (fresh history is not downloaded twice, failures keep the previous data, a total outage does not overwrite anything), currency conversion with gaps in exchange rates, input validation, CLI, and Python/JavaScript parity. GitHub Actions runs them on Python 3.10 to 3.13.
+Known-value checks for every metric; GARCH parameter recovery on simulated data; the Basel traffic-light table; Christoffersen detecting clustered breaches; a fixed-weight backtest without costs matching the plain simulation exactly; factor betas recovered from synthetic data; Black-Litterman returning the starting weights without views; the data pipeline with fake providers (history since 2000, data checks, failures keep previous data, ticker validation); and Python/JavaScript parity for all of it. The browser tests open every tab with simulated data and fail on any console error. CI runs on Python 3.10 to 3.13 and publishes the coverage badge.
+
+## Releases and PyPI
+
+Publishing a GitHub release builds the wheel and source archive and attaches them to the release. PyPI upload (package name `portfolio-analyzer-live`) uses trusted publishing and turns on when the repository variable `PYPI_PUBLISH` is `true`; see the comments in `.github/workflows/release.yml`. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Limitations
 
 - Yahoo Finance is an unofficial source: data can be delayed, revised or briefly unavailable, and its terms limit use to personal, non-commercial purposes. This project is educational.
-- All estimates are historical. Expected returns in particular are noisy, so optimized weights can change a lot with the period chosen.
-- Markets with different holidays are compared only on common dates; different closing times across time zones slightly lower measured correlations.
-- No transaction costs, taxes or slippage; long-only, fully invested portfolios.
-- GitHub can pause scheduled workflows in public repositories after 60 days without activity. If the prices stop updating, re-enable *update market data* from the Actions tab.
+- Fama-French factors are US-dollar returns published with a delay of about a month; the regression uses the portfolio converted to dollars.
+- Expected returns are noisy whatever the method; the backtest shows how much that matters. Stress tests replay history and do not predict the next crisis.
+- Markets with different holidays are compared on common dates; different closing times slightly lower measured correlations.
+- Long-only, fully invested portfolios; the backtest charges proportional costs but no taxes or market impact.
 
 ## Disclaimer
 
@@ -159,6 +160,6 @@ Educational project. Nothing here is investment advice.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Chart.js, chartjs-plugin-zoom and Hammer.js are bundled under their own MIT licenses.
+MIT, see [LICENSE](LICENSE). Chart.js, chartjs-plugin-zoom and Hammer.js are bundled under their MIT licenses; IBM Plex Sans and Newsreader under the SIL Open Font License.
 
 Made by [Edoardo Terra](https://edoardoterra.com).
