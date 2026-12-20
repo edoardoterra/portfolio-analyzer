@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "portfolio-analyzer"
+version = "1.0.0"
+description = "Risk, return and long-only optimization for a portfolio of assets, with an interactive web dashboard."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Edoardo Terra" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "pandas>=2.0", "scipy>=1.10"]
+keywords = ["portfolio", "finance", "risk", "sharpe", "efficient-frontier", "value-at-risk", "risk-parity"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Office/Business :: Financial :: Investment",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+live = ["yfinance>=0.2.50"]
+
+[project.scripts]
+portfolio-analyzer = "portfolio_analyzer.cli:main"
+
+[project.urls]
+Homepage = "https://edoardoterra.github.io/portfolio-analyzer/"
+Source = "https://github.com/edoardoterra/portfolio-analyzer"
+
+[tool.setuptools]
+packages = ["portfolio_analyzer"]
+
+[tool.setuptools.package-data]
+portfolio_analyzer = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
