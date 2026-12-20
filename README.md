@@ -35,6 +35,12 @@ Every metric, setting and chart has an **info point (i)** with a plain-language 
 
 ![Efficient frontier with Ledoit-Wolf covariance, random portfolios and optimized portfolios](docs/assets/frontier.png)
 
+The backtest keeps the optimizers honest. In December 2026, with hindsight, Max Sharpe promised a Sharpe ratio of 0.80 on this mix over ten years; choosing its weights only from the past two years, it delivered 0.49, with 270% turnover a year. In the VaR test, GARCH(1,1) had the breach count closest to the target.
+
+![Out-of-sample backtest of five allocation rules on real data](docs/assets/backtest.png)
+
+![VaR forecasts tested day by day with Kupiec and Christoffersen tests](docs/assets/var.png)
+
 ## How the live data works
 
 ```
