@@ -1,0 +1,230 @@
+import io
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from portfolio_analyzer import analysis, cli, data, metrics, optimize, portfolio, simulation
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLE = ROOT / "examples" / "sample_prices.csv"
+
+
+@pytest.fixture(scope="module")
+def prices():
+    return data.load_prices(SAMPLE)
+
+
+@pytest.fixture(scope="module")
+def moments(prices):
+    return portfolio.annualized_moments(data.simple_returns(prices))
+
+
+def series(values, start="2024-01-01"):
+    return pd.Series(values, index=pd.bdate_range(start, periods=len(values)))
+
+
+# --------------------------------------------------------------------- data
+def test_load_sample(prices):
+    assert list(prices.columns) == ["EQUITY", "BONDS", "COMMODITY", "GROWTH"]
+    assert prices.index.is_monotonic_increasing
+
+
+def test_semicolon_and_missing_rows():
+    text = "Date;A;B\n2024-01-03;10;20\n2024-01-01;10;20\n2024-01-02;11;\n2024-01-04;12;21\n"
+    p = data.load_prices(io.StringIO(text))
+    assert list(p.index.strftime("%Y-%m-%d")) == ["2024-01-01", "2024-01-03", "2024-01-04"]
+
+
+@pytest.mark.parametrize("text, message", [
+    ("Date,A\n2024-01-01,1\n2024-01-02,-1\n2024-01-03,2\n", "greater than zero"),
+    ("Date,A\nnot-a-date,1\n2024-01-02,1\n2024-01-03,2\n", "Unreadable date"),
+    ("Date,A\n2024-01-01,1\n", "At least 3"),
+    ("Date," + ",".join(f"X{i}" for i in range(9)) + "\n" + "\n".join(
+        f"2024-01-0{d}," + ",".join("1" for _ in range(9)) for d in range(1, 4)), "At most 8"),
+])
+def test_load_errors(text, message):
+    with pytest.raises(data.DataError, match=message):
+        data.load_prices(io.StringIO(text))
+
+
+# ------------------------------------------------------------------ metrics
+def test_drawdown_known_path():
+    r = series([0.1, -0.5, 0.2, 1.0])
+    dd = metrics.max_drawdown(r, pd.Timestamp("2023-12-29"))
+    assert dd["max_drawdown"] == pytest.approx(-0.5)
+    assert dd["peak"] == "2024-01-01" and dd["trough"] == "2024-01-02" and dd["recovery"] == "2024-01-04"
+    assert dd["periods_to_trough"] == 1 and dd["periods_to_recovery"] == 2
+
+
+def test_cagr_and_total_return():
+    r = series([0.01] * 252)
+    assert metrics.cagr(r) == pytest.approx(1.01**252 - 1)
+    assert metrics.total_return(r) == pytest.approx(1.01**252 - 1)
+
+
+def test_sharpe_and_sortino_by_hand():
+    r = series([0.01, -0.02, 0.015, 0.003, -0.004, 0.02])
+    rf_p = metrics.per_period_rate(0.03)
+    ex = r.to_numpy() - rf_p
+    assert metrics.sharpe_ratio(r, 0.03) == pytest.approx(ex.mean() / ex.std(ddof=1) * math.sqrt(252))
+    down = math.sqrt(np.mean(np.minimum(ex, 0) ** 2))
+    assert metrics.sortino_ratio(r, 0.03) == pytest.approx(ex.mean() / down * math.sqrt(252))
+
+
+def test_var_family(prices):
+    r = data.simple_returns(prices)["EQUITY"]
+    assert metrics.var_historical(r, 0.95) == pytest.approx(-np.quantile(r, 0.05))
+    assert metrics.cvar_historical(r, 0.95) >= metrics.var_historical(r, 0.95)
+    assert metrics.var_historical(r, 0.99) > metrics.var_historical(r, 0.95)
+    # Cornish-Fisher reduces to the Gaussian VaR when skewness and kurtosis are zero.
+    z = -1.6448536269514722
+    s, k = metrics.skewness(r), metrics.excess_kurtosis(r)
+    z_cf = z + (z**2 - 1) * s / 6 + (z**3 - 3 * z) * k / 24 - (2 * z**3 - 5 * z) * s**2 / 36
+    assert metrics.var_cornish_fisher(r) == pytest.approx(-(r.mean() + z_cf * r.std(ddof=1)))
+
+
+def test_benchmark_against_itself(prices):
+    r = data.simple_returns(prices)["EQUITY"]
+    b = metrics.benchmark_stats(r, r, 0.02)
+    assert b["beta"] == pytest.approx(1.0)
+    assert b["alpha"] == pytest.approx(0.0, abs=1e-12)
+    assert b["tracking_error"] == pytest.approx(0.0, abs=1e-12)
+
+
+# ---------------------------------------------------------------- portfolio
+def test_daily_rebalance_is_weighted_sum(prices):
+    w = {"EQUITY": 0.4, "BONDS": 0.3, "COMMODITY": 0.2, "GROWTH": 0.1}
+    rp, _ = portfolio.simulate(prices, w, "daily")
+    expected = data.simple_returns(prices).to_numpy() @ np.array(list(w.values()))
+    np.testing.assert_allclose(rp.to_numpy(), expected, rtol=1e-12)
+
+
+def test_buy_and_hold_final_value(prices):
+    w = np.array([0.4, 0.3, 0.2, 0.1])
+    rp, held = portfolio.simulate(prices, dict(zip(prices.columns, w)), "none")
+    expected = float(w @ (prices.iloc[-1] / prices.iloc[0]))
+    assert np.prod(1 + rp) == pytest.approx(expected, rel=1e-10)
+    np.testing.assert_allclose(held.sum(axis=1), 1.0)
+
+
+def test_monthly_rebalance_dates(prices):
+    w = dict.fromkeys(prices.columns, 0.25)
+    _, held = portfolio.simulate(prices, w, "monthly")
+    first_days = held.index.to_series().groupby([held.index.year, held.index.month]).idxmin()
+    for d in first_days.iloc[1:]:
+        np.testing.assert_allclose(held.loc[d].to_numpy(), 0.25)
+
+
+def test_weights_validation(prices):
+    with pytest.raises(ValueError, match="Unknown"):
+        portfolio.simulate(prices, {"NOPE": 1.0})
+    with pytest.raises(ValueError, match="long-only"):
+        portfolio.simulate(prices, {"EQUITY": 1.5, "BONDS": -0.5})
+
+
+def test_risk_contributions_sum_to_volatility(moments):
+    _, cov = moments
+    w = np.array([0.4, 0.3, 0.2, 0.1])
+    rc = portfolio.risk_contributions(w, cov)
+    assert rc["contribution"].sum() == pytest.approx(rc["volatility"])
+    assert rc["percent"].sum() == pytest.approx(1.0)
+    assert portfolio.diversification_ratio(w, cov) >= 1.0
+
+
+def test_monthly_table_compounds_to_total(prices):
+    rp, _ = portfolio.simulate(prices, dict.fromkeys(prices.columns, 0.25))
+    table = portfolio.monthly_returns(rp)
+    assert np.prod(1 + table["Year"]) - 1 == pytest.approx(metrics.total_return(rp))
+
+
+def test_rolling_lengths(prices):
+    rp, _ = portfolio.simulate(prices, dict.fromkeys(prices.columns, 0.25))
+    assert len(portfolio.rolling_volatility(rp, 63)) == len(rp) - 62
+    assert portfolio.rolling_sharpe(rp, 63).notna().all()
+
+
+# ---------------------------------------------------------------- optimizer
+def test_optimizer_sharpe_equals_historical_sharpe(prices, moments):
+    """With daily rebalancing, optimizer Sharpe and ex-post Sharpe are the same number."""
+    mu, cov = moments
+    w = np.array([0.4, 0.3, 0.2, 0.1])
+    rf = 0.02
+    stats = optimize.portfolio_stats(w, mu, cov, optimize.annual_rf_for_optimizer(rf))
+    rp, _ = portfolio.simulate(prices, dict(zip(prices.columns, w)), "daily")
+    assert stats["sharpe"] == pytest.approx(metrics.sharpe_ratio(rp, rf), rel=1e-10)
+
+
+def test_min_variance_beats_random(moments):
+    mu, cov = moments
+    w = optimize.min_variance(cov)
+    rand = optimize.random_portfolios(len(mu), 3000, seed=1)
+    assert w @ cov @ w <= np.min(np.einsum("ij,jk,ik->i", rand, cov, rand)) + 1e-12
+
+
+def test_max_sharpe_beats_random_and_respects_cap(moments):
+    mu, cov = moments
+    rf = 0.02
+    w = optimize.max_sharpe(mu, cov, rf, max_weight=0.5)
+    assert w.max() <= 0.5 + 1e-9 and w.sum() == pytest.approx(1.0)
+    best = optimize.portfolio_stats(w, mu, cov, rf)["sharpe"]
+    rand = optimize.random_portfolios(len(mu), 3000, seed=2, max_weight=0.5)
+    sharpes = (rand @ mu - rf) / np.sqrt(np.einsum("ij,jk,ik->i", rand, cov, rand))
+    assert best >= sharpes.max() - 1e-9
+
+
+def test_risk_parity_equalizes_contributions(moments):
+    _, cov = moments
+    w = optimize.risk_parity(cov)
+    pct = portfolio.risk_contributions(w, cov)["percent"]
+    np.testing.assert_allclose(pct, 0.25, atol=1e-8)
+
+
+def test_frontier_is_increasing(moments):
+    mu, cov = moments
+    pts = optimize.efficient_frontier(mu, cov, n_points=15, max_weight=0.6)
+    vols = [p["volatility"] for p in pts]
+    rets = [p["return"] for p in pts]
+    assert all(np.diff(rets) > 0) and all(np.diff(vols) > -1e-9)
+
+
+def test_cap_too_low(moments):
+    _, cov = moments
+    with pytest.raises(ValueError, match="too low"):
+        optimize.min_variance(cov, max_weight=0.2)
+
+
+# --------------------------------------------------------------- simulation
+def test_bootstrap_shape_and_seed(prices):
+    rp, _ = portfolio.simulate(prices, dict.fromkeys(prices.columns, 0.25))
+    a = simulation.bootstrap_paths(rp, years=1, n_paths=100, seed=7)
+    b = simulation.bootstrap_paths(rp, years=1, n_paths=100, seed=7, block=20)
+    assert a.shape == (100, 253) and b.shape == (100, 253)
+    assert np.all(a[:, 0] == 1.0)
+    np.testing.assert_array_equal(a, simulation.bootstrap_paths(rp, years=1, n_paths=100, seed=7))
+    f = simulation.fan(a)
+    assert np.all(f["bands"][5] <= f["bands"][95])
+
+
+# ---------------------------------------------------------------- analysis
+def test_analyze_is_strict_json(prices):
+    report = analysis.analyze(prices, benchmark="EQUITY", max_weight=0.6)
+    json.dumps(report, allow_nan=False)
+    assert set(report["optimal"]) == {"min_variance", "max_sharpe", "risk_parity"}
+
+
+def test_cli_writes_json(tmp_path, capsys):
+    out = tmp_path / "r.json"
+    code = cli.main([str(SAMPLE), "--optimize", "risk-parity", "--json", str(out)])
+    assert code == 0
+    assert "Risk contribution" in capsys.readouterr().out
+    report = json.loads(out.read_text())
+    assert np.allclose(list(report["risk"]["percent"].values()), 0.25, atol=0.02)
+
+
+def test_cli_reports_errors(capsys):
+    assert cli.main([str(SAMPLE), "--benchmark", "NOPE"]) == 2
+    assert "Benchmark" in capsys.readouterr().err
