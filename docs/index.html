@@ -3,13 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Portfolio Analyzer · live risk, return and optimization</title>
-  <meta name="description" content="Build a portfolio from 150+ real tickers and get live risk and return metrics, efficient frontier, risk contributions, VaR and Monte Carlo projections. Prices refresh every 30 minutes.">
-  <meta name="theme-color" content="#f9f9f9">
+  <title>Portfolio Analyzer: live risk, return and optimization</title>
+  <meta name="description" content="Build a portfolio from 150+ real tickers: live risk and return, out-of-sample backtests, VaR model tests, stress tests, Fama-French factors, Black-Litterman and Monte Carlo. Prices refresh every 30 minutes.">
+  <meta name="theme-color" content="#eef1f5">
+  <link rel="preload" href="vendor/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="vendor/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
   <meta property="og:title" content="Portfolio Analyzer">
   <meta property="og:description" content="Live portfolio analytics in the browser: risk, return, optimization and Monte Carlo on real market data.">
-  <meta property="og:image" content="assets/screenshot.png">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23191919'/%3E%3Cpath d='M6 23l6-7 5 4 9-11' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <meta property="og:image" content="https://edoardoterra.github.io/portfolio-analyzer/assets/social.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314233a'/%3E%3Cpath d='M6 23l6-7 5 4 9-11' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -44,7 +46,7 @@
     <aside class="panel" aria-label="Portfolio settings">
       <section class="panel-section">
         <div class="section-head">
-          <h2>Portfolio <span class="count" id="asset-count"></span></h2>
+          <h2>Your portfolio <span class="count" id="asset-count"></span></h2>
           <span class="info-slot" data-info="weights"></span>
         </div>
         <div class="search live-only">
@@ -53,6 +55,7 @@
                  role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
           <span class="info-slot" data-info="asset_search"></span>
           <ul class="search-results" id="search-results" role="listbox" hidden></ul>
+          <p class="hint" id="request-hint" hidden></p>
         </div>
         <div id="weights"></div>
         <p class="weights-total" id="weights-total" aria-live="polite"></p>
@@ -124,6 +127,7 @@
         </div>
         <p class="hint file-only">CSV: a <code>Date</code> column (YYYY-MM-DD), then daily prices per asset (up to 8). <button type="button" id="download-sample" class="link">Sample file</button></p>
         <div class="button-row export">
+          <button type="button" id="print-report" class="ghost">Save report as PDF</button>
           <button type="button" id="export-json" class="ghost">Report (JSON)</button>
           <button type="button" id="export-csv" class="ghost">Series (CSV)</button>
         </div>
@@ -132,6 +136,12 @@
     </aside>
 
     <main id="main">
+      <section class="hero" aria-labelledby="hero-sentence">
+        <p class="hero-mix" id="hero-mix"></p>
+        <h2 class="hero-sentence" id="hero-sentence">Loading prices…</h2>
+        <p class="hero-note" id="period-note"></p>
+      </section>
+
       <section class="quotes" id="quotes" aria-label="Latest prices" hidden></section>
 
       <div class="filterbar" role="group" aria-label="Analysis period">
@@ -141,117 +151,258 @@
           <button type="button" data-period="3Y">3Y</button>
           <button type="button" data-period="5Y" aria-pressed="true">5Y</button>
           <button type="button" data-period="10Y">10Y</button>
+          <button type="button" data-period="20Y">20Y</button>
           <button type="button" data-period="MAX">Max</button>
         </div>
         <label class="date-field">From <input type="date" id="start"></label>
         <label class="date-field">To <input type="date" id="end"></label>
-        <span class="period-note" id="period-note"></span>
       </div>
 
       <section class="kpis" id="kpis" aria-label="Key portfolio metrics"></section>
       <section class="kpis kpis-bench" id="kpis-bench" aria-label="Metrics against the benchmark" hidden></section>
 
-      <article class="card">
-        <header class="card-head">
-          <h2>Growth of 1 <span class="info-slot" data-info="growth"></span></h2>
-          <div class="card-tools">
-            <span class="chart-hint">Drag to zoom · <kbd>Shift</kbd>+drag to pan · double-click to reset <span class="info-slot" data-info="zoom"></span></span>
-            <button type="button" class="ghost small" id="reset-zoom" hidden>Reset zoom</button>
-            <label class="toggle"><input type="checkbox" id="log-scale"> Log scale</label>
-          </div>
-        </header>
-        <div class="chart tall"><canvas id="chart-growth" role="img" aria-label="Growth of 1 unit invested, portfolio and assets"></canvas></div>
-      </article>
+      <nav class="tabs" role="tablist" aria-label="Analysis sections" id="tabs">
+        <button type="button" role="tab" id="tabbtn-overview" aria-controls="tab-overview" data-tab="overview">Overview</button>
+        <button type="button" role="tab" id="tabbtn-risk" aria-controls="tab-risk" data-tab="risk">Risk</button>
+        <button type="button" role="tab" id="tabbtn-optimize" aria-controls="tab-optimize" data-tab="optimize">Optimize</button>
+        <button type="button" role="tab" id="tabbtn-backtest" aria-controls="tab-backtest" data-tab="backtest">Backtest</button>
+        <button type="button" role="tab" id="tabbtn-stress" aria-controls="tab-stress" data-tab="stress">Stress tests</button>
+        <button type="button" role="tab" id="tabbtn-factors" aria-controls="tab-factors" data-tab="factors">Factors</button>
+        <button type="button" role="tab" id="tabbtn-projection" aria-controls="tab-projection" data-tab="projection">Projection</button>
+        <button type="button" role="tab" id="tabbtn-holdings" aria-controls="tab-holdings" data-tab="holdings">Holdings</button>
+        <button type="button" role="tab" id="tabbtn-details" aria-controls="tab-details" data-tab="details">All metrics</button>
+      </nav>
 
-      <article class="card">
-        <header class="card-head">
-          <h2>Drawdown <span class="info-slot" data-info="drawdown"></span></h2>
-          <p class="card-note" id="drawdown-note"></p>
-        </header>
-        <div class="chart"><canvas id="chart-drawdown" role="img" aria-label="Portfolio drawdown from its previous peak"></canvas></div>
-      </article>
-
-      <div class="grid-2">
-        <article class="card">
-          <header class="card-head"><h2>Rolling volatility <span class="info-slot" data-info="rolling_vol"></span></h2></header>
-          <div class="chart"><canvas id="chart-rvol" role="img" aria-label="Rolling annualized volatility"></canvas></div>
-        </article>
-        <article class="card">
-          <header class="card-head"><h2>Rolling Sharpe ratio <span class="info-slot" data-info="rolling_sharpe"></span></h2></header>
-          <div class="chart"><canvas id="chart-rsharpe" role="img" aria-label="Rolling Sharpe ratio"></canvas></div>
-        </article>
-        <article class="card" id="card-rbeta" hidden>
-          <header class="card-head"><h2>Rolling beta <span class="info-slot" data-info="rolling_beta"></span></h2></header>
-          <div class="chart"><canvas id="chart-rbeta" role="img" aria-label="Rolling beta against the benchmark"></canvas></div>
-        </article>
-      </div>
-
-      <article class="card">
-        <header class="card-head">
-          <h2>Efficient frontier <span class="info-slot" data-info="frontier"></span></h2>
-          <p class="card-note">Click any point to load its weights.</p>
-        </header>
-        <div class="chart tall"><canvas id="chart-frontier" role="img" aria-label="Efficient frontier with random portfolios, assets and optimized portfolios"></canvas></div>
-        <div class="table-scroll optimal-wrap"><table class="data optimal-table" id="optimal-table"></table></div>
-      </article>
-
-      <div class="grid-2">
-        <article class="card">
-          <header class="card-head">
-            <h2>Risk contribution <span class="info-slot" data-info="risk_contribution"></span></h2>
-            <p class="card-note" id="dr-note"></p>
+      <!-- Overview -->
+      <section class="tabpanel" id="tab-overview" role="tabpanel" aria-labelledby="tabbtn-overview">
+        <article class="block">
+          <header class="block-head">
+            <h3>Growth of 1 <span class="info-slot" data-info="growth"></span></h3>
+            <div class="block-tools">
+              <span class="chart-hint">Drag to zoom, <kbd>Shift</kbd>+drag to pan, double-click to reset <span class="info-slot" data-info="zoom"></span></span>
+              <button type="button" class="ghost small" id="reset-zoom" hidden>Reset zoom</button>
+              <label class="toggle"><input type="checkbox" id="log-scale"> Log scale</label>
+            </div>
           </header>
-          <div class="chart"><canvas id="chart-risk" role="img" aria-label="Weight and share of portfolio risk per asset"></canvas></div>
+          <div class="chart tall"><canvas id="chart-growth" role="img" aria-label="Growth of 1 unit invested, portfolio and assets"></canvas></div>
         </article>
-        <article class="card">
-          <header class="card-head"><h2>Return distribution <span class="info-slot" data-info="distribution"></span></h2></header>
-          <div class="chart"><canvas id="chart-dist" role="img" aria-label="Histogram of daily portfolio returns with VaR and CVaR"></canvas></div>
+
+        <article class="block compare live-only">
+          <header class="block-head">
+            <h3>Compare with another mix <span class="info-slot" data-info="compare"></span></h3>
+            <div class="block-tools">
+              <button type="button" class="ghost small" id="pin-portfolio">Pin this portfolio</button>
+              <button type="button" class="ghost small" id="unpin-portfolio" hidden>Remove pinned</button>
+            </div>
+          </header>
+          <p class="block-note" id="compare-note">Pin the current weights, then change them: both portfolios are drawn on the charts and compared here.</p>
+          <div class="table-scroll"><table class="data compare-table" id="compare-table" hidden></table></div>
         </article>
-      </div>
 
-      <article class="card">
-        <header class="card-head">
-          <h2>Monte Carlo projection <span class="info-slot" data-info="monte_carlo"></span></h2>
-          <div class="inline-controls">
-            <label>Invest <input type="number" id="mc-amount" value="10000" min="1" step="1000"></label>
-            <label>Horizon
-              <select id="mc-years"><option value="1">1 year</option><option value="3">3 years</option><option value="5" selected>5 years</option><option value="10">10 years</option></select>
-            </label>
-            <label>Method
-              <select id="mc-block"><option value="1">Daily bootstrap</option><option value="20" selected>20-day blocks</option></select>
-            </label>
-          </div>
-        </header>
-        <p class="card-note" id="mc-note"></p>
-        <div class="chart tall"><canvas id="chart-mc" role="img" aria-label="Monte Carlo fan chart of future portfolio value"></canvas></div>
-      </article>
+        <article class="block">
+          <header class="block-head">
+            <h3>Drawdown <span class="info-slot" data-info="drawdown"></span></h3>
+          </header>
+          <p class="block-note" id="drawdown-note"></p>
+          <div class="chart"><canvas id="chart-drawdown" role="img" aria-label="Portfolio drawdown from its previous peak"></canvas></div>
+        </article>
 
-      <article class="card">
-        <header class="card-head"><h2>Monthly returns <span class="info-slot" data-info="monthly"></span></h2></header>
-        <div class="table-scroll"><table class="data heat" id="monthly-table"></table></div>
-      </article>
+        <article class="block">
+          <header class="block-head"><h3>Monthly returns <span class="info-slot" data-info="monthly"></span></h3></header>
+          <div class="table-scroll"><table class="data heat" id="monthly-table"></table></div>
+        </article>
+      </section>
 
-      <article class="card">
-        <header class="card-head"><h2>All metrics <span class="info-slot" data-info="metrics_table"></span></h2></header>
-        <div class="table-scroll"><table class="data metrics" id="metrics-table"></table></div>
-      </article>
+      <!-- Risk -->
+      <section class="tabpanel" id="tab-risk" role="tabpanel" aria-labelledby="tabbtn-risk" hidden>
+        <article class="block">
+          <header class="block-head">
+            <h3>Value at Risk models, tested day by day <span class="info-slot" data-info="var_backtest"></span></h3>
+            <div class="block-tools">
+              <label class="inline">Show
+                <select id="var-model">
+                  <option value="garch" selected>GARCH(1,1)</option><option value="ewma">EWMA</option>
+                  <option value="historical">Historical</option><option value="gaussian">Gaussian</option>
+                </select>
+              </label>
+            </div>
+          </header>
+          <p class="block-note" id="var-note"></p>
+          <div class="chart tall"><canvas id="chart-var" role="img" aria-label="Daily portfolio returns, VaR forecast and breaches"></canvas></div>
+          <div class="table-scroll"><table class="data" id="var-table"></table></div>
+        </article>
+        <div class="grid-2">
+          <article class="block">
+            <header class="block-head"><h3>Rolling volatility <span class="info-slot" data-info="rolling_vol"></span></h3></header>
+            <div class="chart"><canvas id="chart-rvol" role="img" aria-label="Rolling annualized volatility"></canvas></div>
+          </article>
+          <article class="block">
+            <header class="block-head"><h3>Rolling Sharpe ratio <span class="info-slot" data-info="rolling_sharpe"></span></h3></header>
+            <div class="chart"><canvas id="chart-rsharpe" role="img" aria-label="Rolling Sharpe ratio"></canvas></div>
+          </article>
+          <article class="block" id="card-rbeta" hidden>
+            <header class="block-head"><h3>Rolling beta <span class="info-slot" data-info="rolling_beta"></span></h3></header>
+            <div class="chart"><canvas id="chart-rbeta" role="img" aria-label="Rolling beta against the benchmark"></canvas></div>
+          </article>
+          <article class="block">
+            <header class="block-head"><h3>Risk contribution <span class="info-slot" data-info="risk_contribution"></span></h3></header>
+            <p class="block-note" id="dr-note"></p>
+            <div class="chart"><canvas id="chart-risk" role="img" aria-label="Weight and share of portfolio risk per asset"></canvas></div>
+          </article>
+          <article class="block">
+            <header class="block-head"><h3>Return distribution <span class="info-slot" data-info="distribution"></span></h3></header>
+            <div class="chart"><canvas id="chart-dist" role="img" aria-label="Histogram of daily portfolio returns with VaR and CVaR"></canvas></div>
+          </article>
+        </div>
+        <article class="block">
+          <header class="block-head"><h3>Correlation of daily returns <span class="info-slot" data-info="correlation_matrix"></span></h3></header>
+          <div class="table-scroll"><table class="data heat" id="corr-table"></table></div>
+        </article>
+      </section>
 
-      <article class="card">
-        <header class="card-head"><h2>Correlation of daily returns <span class="info-slot" data-info="correlation_matrix"></span></h2></header>
-        <div class="table-scroll"><table class="data heat" id="corr-table"></table></div>
-      </article>
+      <!-- Optimize -->
+      <section class="tabpanel" id="tab-optimize" role="tabpanel" aria-labelledby="tabbtn-optimize" hidden>
+        <article class="block">
+          <header class="block-head">
+            <h3>Efficient frontier <span class="info-slot" data-info="frontier"></span></h3>
+            <div class="block-tools">
+              <label class="inline">Covariance <span class="info-slot" data-info="ledoit_wolf"></span>
+                <select id="estimator"><option value="ledoit_wolf">Ledoit-Wolf shrinkage</option><option value="sample">Sample</option></select>
+              </label>
+            </div>
+          </header>
+          <p class="block-note" id="frontier-note">Click any point to load its weights.</p>
+          <div class="chart tall"><canvas id="chart-frontier" role="img" aria-label="Efficient frontier with random portfolios, assets and optimized portfolios"></canvas></div>
+          <div class="table-scroll optimal-wrap"><table class="data optimal-table" id="optimal-table"></table></div>
+        </article>
+        <article class="block" id="bl-block">
+          <header class="block-head">
+            <h3>Black-Litterman: add your views <span class="info-slot" data-info="black_litterman"></span></h3>
+            <div class="block-tools">
+              <label class="inline">Start from
+                <select id="bl-ref"><option value="current">Your weights</option><option value="equal">Equal weights</option></select>
+              </label>
+              <label class="inline">Risk aversion <input type="number" id="bl-delta" value="2.5" step="0.5" min="0.5" max="10"></label>
+            </div>
+          </header>
+          <p class="block-note">Without views, the model returns the weights you start from. Each view moves the expected returns, as far as your confidence allows.</p>
+          <div id="bl-views"></div>
+          <button type="button" class="ghost small" id="bl-add">Add a view</button>
+          <div class="chart"><canvas id="chart-bl" role="img" aria-label="Implied and Black-Litterman expected returns per asset"></canvas></div>
+          <div class="table-scroll"><table class="data" id="bl-table"></table></div>
+        </article>
+      </section>
 
-      <section class="card methodology" id="methodology">
-        <h2>Methodology</h2>
-        <p>Prices come from Yahoo Finance through a GitHub workflow that refreshes them every 30 minutes; every number on this page is then computed in your browser by <code>js/engine.js</code>, a port of the Python package in the repository. The test suite runs both on the same data and checks that they agree. Daily adjusted prices, 252 periods per year, sample standard deviation, simple returns.</p>
-        <div id="methodology-list"></div>
+      <!-- Backtest -->
+      <section class="tabpanel" id="tab-backtest" role="tabpanel" aria-labelledby="tabbtn-backtest" hidden>
+        <article class="block">
+          <header class="block-head">
+            <h3>Out-of-sample backtest <span class="info-slot" data-info="walk_forward"></span></h3>
+            <div class="block-tools wrap">
+              <label class="inline">Estimate on
+                <select id="bt-lookback"><option value="252">last 1 year</option><option value="504" selected>last 2 years</option><option value="756">last 3 years</option></select>
+              </label>
+              <label class="inline">Rebalance
+                <select id="bt-rebalance"><option value="monthly" selected>monthly</option><option value="quarterly">quarterly</option></select>
+              </label>
+              <label class="inline">Costs, bp <input type="number" id="bt-cost" value="10" min="0" max="200" step="5"></label>
+            </div>
+          </header>
+          <p class="block-note" id="bt-note"></p>
+          <div class="chart tall"><canvas id="chart-bt" role="img" aria-label="Value of each allocation rule, out of sample"></canvas></div>
+          <div class="table-scroll"><table class="data" id="bt-table"></table></div>
+        </article>
+        <article class="block">
+          <header class="block-head">
+            <h3>Weights over time</h3>
+            <div class="block-tools">
+              <label class="inline">Rule <select id="bt-strategy"></select></label>
+            </div>
+          </header>
+          <div class="chart"><canvas id="chart-bt-weights" role="img" aria-label="Weights chosen by the rule at each rebalancing"></canvas></div>
+        </article>
+      </section>
+
+      <!-- Stress tests -->
+      <section class="tabpanel" id="tab-stress" role="tabpanel" aria-labelledby="tabbtn-stress" hidden>
+        <article class="block">
+          <header class="block-head"><h3>How this mix did in past crises <span class="info-slot" data-info="stress"></span></h3></header>
+          <p class="block-note" id="stress-note"></p>
+          <div class="chart tall"><canvas id="chart-stress" role="img" aria-label="Portfolio return in each historical stress scenario"></canvas></div>
+          <div class="table-scroll"><table class="data stress-table" id="stress-table"></table></div>
+        </article>
+      </section>
+
+      <!-- Factors -->
+      <section class="tabpanel" id="tab-factors" role="tabpanel" aria-labelledby="tabbtn-factors" hidden>
+        <article class="block">
+          <header class="block-head">
+            <h3>What drives the returns: Fama-French factors <span class="info-slot" data-info="factors"></span></h3>
+            <div class="block-tools">
+              <label class="inline">Factors
+                <select id="factor-region"><option value="us">United States</option><option value="developed">Developed markets</option></select>
+              </label>
+            </div>
+          </header>
+          <p class="block-note" id="factor-note"></p>
+          <div class="chart"><canvas id="chart-factors" role="img" aria-label="Factor exposures (betas) with 95% confidence intervals"></canvas></div>
+          <div class="table-scroll"><table class="data" id="factor-table"></table></div>
+        </article>
+      </section>
+
+      <!-- Projection -->
+      <section class="tabpanel" id="tab-projection" role="tabpanel" aria-labelledby="tabbtn-projection" hidden>
+        <article class="block">
+          <header class="block-head">
+            <h3>Monte Carlo projection <span class="info-slot" data-info="monte_carlo"></span></h3>
+            <div class="block-tools wrap">
+              <label class="inline">Invest <input type="number" id="mc-amount" value="10000" min="1" step="1000"></label>
+              <label class="inline">Horizon
+                <select id="mc-years"><option value="1">1 year</option><option value="3">3 years</option><option value="5" selected>5 years</option><option value="10">10 years</option></select>
+              </label>
+              <label class="inline">Method
+                <select id="mc-block"><option value="1">Daily bootstrap</option><option value="20" selected>20-day blocks</option></select>
+              </label>
+            </div>
+          </header>
+          <p class="block-note" id="mc-note"></p>
+          <div class="chart tall"><canvas id="chart-mc" role="img" aria-label="Monte Carlo fan chart of future portfolio value"></canvas></div>
+        </article>
+      </section>
+
+      <!-- Holdings -->
+      <section class="tabpanel" id="tab-holdings" role="tabpanel" aria-labelledby="tabbtn-holdings" hidden>
+        <article class="block">
+          <header class="block-head">
+            <h3>Your positions and profit or loss <span class="info-slot" data-info="holdings"></span></h3>
+            <div class="block-tools">
+              <button type="button" class="ghost small" id="holdings-apply">Use market values as weights</button>
+              <button type="button" class="ghost small" id="holdings-clear">Clear positions</button>
+            </div>
+          </header>
+          <p class="block-note">Enter how many units you own and what you paid per unit, in the asset's own currency. Add the purchase date to split the result between price and exchange rate. Positions stay in this browser only.</p>
+          <div class="table-scroll"><table class="data holdings-table" id="holdings-table"></table></div>
+        </article>
+      </section>
+
+      <!-- Details -->
+      <section class="tabpanel" id="tab-details" role="tabpanel" aria-labelledby="tabbtn-details" hidden>
+        <article class="block">
+          <header class="block-head"><h3>All metrics <span class="info-slot" data-info="metrics_table"></span></h3></header>
+          <div class="table-scroll"><table class="data metrics" id="metrics-table"></table></div>
+        </article>
+        <section class="block methodology" id="methodology">
+          <h3>Methodology</h3>
+          <p>Prices come from Yahoo Finance through a GitHub workflow that refreshes them every 30 minutes; the Fama-French factors come from Kenneth French's data library once a day. Every number on this page is then computed in your browser by <code>js/engine.js</code> and <code>js/models.js</code>, ports of the Python package in the repository. The test suite runs both on the same data and checks that they agree. Daily adjusted prices, 252 periods per year, sample standard deviation, simple returns.</p>
+          <div id="methodology-list"></div>
+        </section>
       </section>
     </main>
   </div>
 
   <footer class="footer">
-    <p><strong>Educational project, not investment advice.</strong> Data from Yahoo Finance via yfinance, may be delayed or contain errors. Past performance does not predict future returns.</p>
-    <p>Built by <a href="https://edoardoterra.com" target="_blank" rel="noopener">Edoardo Terra</a> · MIT License · Charts by Chart.js</p>
+    <p><strong>Educational project, not investment advice.</strong> Prices from Yahoo Finance via yfinance and factors from the Kenneth R. French Data Library; they may be delayed or contain errors. Past performance does not predict future returns.</p>
+    <p>Built by <a href="https://edoardoterra.com" target="_blank" rel="noopener">Edoardo Terra</a>. MIT License. Charts by Chart.js; type set in IBM Plex Sans and Newsreader.</p>
   </footer>
 
   <div class="popover" id="popover" role="dialog" aria-modal="false" hidden></div>
@@ -261,10 +412,12 @@
   <script src="vendor/hammer.min.js"></script>
   <script src="vendor/chartjs-plugin-zoom.min.js"></script>
   <script src="js/engine.js"></script>
+  <script src="js/models.js"></script>
   <script src="js/info.js"></script>
   <script src="js/config.js"></script>
   <script src="js/live.js"></script>
   <script src="js/charts.js"></script>
+  <script src="js/sections.js"></script>
   <script src="js/sample-data.js"></script>
   <script src="js/app.js"></script>
 </body>
