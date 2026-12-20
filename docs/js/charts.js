@@ -13,6 +13,7 @@
  */
 (function () {
   "use strict";
+  var FONT = '"Plex", "IBM Plex Sans", system-ui, sans-serif';
   var Chart = window.Chart;
   var charts = {};
   var TIME = ["chart-growth", "chart-drawdown", "chart-rvol", "chart-rsharpe", "chart-rbeta"];
@@ -119,7 +120,7 @@
         ctx.fillRect(x0, a.top, x1 - x0, a.bottom - a.top);
         ctx.strokeStyle = rgba(css("--s8"), 0.35); ctx.setLineDash([3, 3]);
         ctx.beginPath(); ctx.moveTo(x0, a.top); ctx.lineTo(x0, a.bottom); ctx.moveTo(x1, a.top); ctx.lineTo(x1, a.bottom); ctx.stroke();
-        ctx.setLineDash([]); ctx.fillStyle = css("--ink-2"); ctx.font = "600 11px system-ui, sans-serif";
+        ctx.setLineDash([]); ctx.fillStyle = css("--ink-2"); ctx.font = "600 11px " + FONT;
         ctx.textBaseline = "top";
         // Keep the label inside the plot: start at the band, or end at its right edge if there is no room.
         var tw = ctx.measureText(b.label).width;
@@ -145,7 +146,7 @@
       });
       items.sort(function (a, b) { return a.y - b.y; });
       for (var i = 1; i < items.length; i++) if (items[i].y - items[i - 1].y < 14) items[i].y = items[i - 1].y + 14;
-      ctx.save(); ctx.font = "600 11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+      ctx.save(); ctx.font = "600 11px " + FONT; ctx.textBaseline = "middle";
       items.forEach(function (it) {
         ctx.strokeStyle = it.color; ctx.lineWidth = 2.5;
         ctx.beginPath(); ctx.moveTo(it.x + 6, it.y); ctx.lineTo(it.x + 14, it.y); ctx.stroke();
@@ -159,7 +160,7 @@
     id: "pointLabels",
     afterDatasetsDraw: function (chart) {
       var ctx = chart.ctx, area = chart.chartArea, items = [];
-      ctx.save(); ctx.font = "600 11px system-ui, sans-serif"; ctx.textBaseline = "middle"; ctx.fillStyle = css("--ink");
+      ctx.save(); ctx.font = "600 11px " + FONT; ctx.textBaseline = "middle"; ctx.fillStyle = css("--ink");
       chart.data.datasets.forEach(function (ds, i) {
         if (!ds.pointLabels || chart.getDatasetMeta(i).hidden) return;
         chart.getDatasetMeta(i).data.forEach(function (pt, j) {
@@ -196,7 +197,7 @@
         if (!(x >= a.left && x <= a.right)) return;
         ctx.save(); ctx.strokeStyle = css("--ink"); ctx.lineWidth = 1.5; ctx.setLineDash(l.dash || []);
         ctx.beginPath(); ctx.moveTo(x, a.top + 14 + 14 * i); ctx.lineTo(x, a.bottom); ctx.stroke();
-        ctx.setLineDash([]); ctx.font = "600 11px system-ui, sans-serif"; ctx.fillStyle = css("--ink");
+        ctx.setLineDash([]); ctx.font = "600 11px " + FONT; ctx.fillStyle = css("--ink");
         ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(l.label, x - 4, a.top + 7 + 14 * i);
         ctx.restore();
       });
@@ -209,14 +210,14 @@
     afterDraw: function (chart, _, opts) {
       if (!opts.text) return;
       var a = chart.chartArea, ctx = chart.ctx;
-      ctx.save(); ctx.fillStyle = css("--ink-2"); ctx.font = "13px system-ui, sans-serif";
+      ctx.save(); ctx.fillStyle = css("--ink-2"); ctx.font = "13px " + FONT;
       ctx.textAlign = "center"; ctx.fillText(opts.text, (a.left + a.right) / 2, (a.top + a.bottom) / 2); ctx.restore();
     }
   });
 
   // ------------------------------------------------------- shared options
   function setup() {
-    Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    Chart.defaults.font.family = FONT;
     Chart.defaults.animation = reduced ? false : { duration: 450, easing: "easeOutQuart" };
     Chart.defaults.transitions.active.animation.duration = reduced ? 0 : 150;
   }
@@ -360,6 +361,9 @@
       var p0 = data.prices[0][j];
       datasets.push(lineDataset(a, data.prices.map(function (row) { return row[j] / p0; }), seriesColor(j), { borderWidth: 1.5, order: 1 }));
     });
+    if (o.compare) {
+      datasets.push(lineDataset("Pinned", E.wealth(o.compare.returns), css("--accent"), { borderWidth: 2.25, borderDash: [2, 3], order: 0 }));
+    }
     if (o.benchmarkPrices) {
       var b0 = o.benchmarkPrices[0];
       datasets.push(lineDataset(o.benchmarkName, o.benchmarkPrices.map(function (v) { return v / b0; }), css("--ink-2"), { borderWidth: 1.5, borderDash: [5, 4], order: 2 }));
@@ -392,6 +396,7 @@
     if (o.benchmarkReturns) {
       datasets.push(lineDataset(o.benchmarkName, E.drawdownSeries(o.benchmarkReturns), css("--ink-2"), { borderWidth: 1.5, borderDash: [5, 3] }));
     }
+    if (o.compare) datasets.push(lineDataset("Pinned", E.drawdownSeries(o.compare.returns), css("--accent"), { borderWidth: 1.75, borderDash: [2, 3] }));
     return draw("chart-drawdown", {
       type: "line",
       data: { labels: res.data.dates, datasets: datasets },

@@ -67,6 +67,7 @@
     opts = opts || {};
     var base = opts.base || null, bench = opts.benchmark || null;
     var all = symbols.concat(bench && symbols.indexOf(bench) === -1 ? [bench] : []);
+    (opts.extra || []).forEach(function (s) { if (all.indexOf(s) === -1 && bySymbol[s]) all.push(s); });
     var fxCfg = manifest.fx_usd_per, fxSymbols = [];
     if (base) {
       all.map(currencyOf).concat([base]).forEach(function (c) {
@@ -87,6 +88,10 @@
       });
       var aligned = E.align(converted, all);
       var bi = bench ? all.indexOf(bench) : -1, inPortfolio = bench && symbols.indexOf(bench) !== -1;
+      var extraPrices = {};
+      all.forEach(function (s, j) {
+        if (j >= symbols.length) extraPrices[s] = aligned.prices.map(function (row) { return row[j]; });
+      });
       var data = {
         assets: symbols,
         dates: aligned.dates,
@@ -98,12 +103,27 @@
         benchmarkPrices: bi >= 0 && !inPortfolio ? aligned.prices.map(function (row) { return row[bi]; }) : null,
         currencies: all.reduce(function (o, s) { o[s] = currencyOf(s); return o; }, {}),
         base: base,
+        extraPrices: extraPrices,
+        series: converted,      // each symbol in the base currency, on its own dates (stress tests)
+        local: hist,            // raw histories in local currency (holdings)
+        usdPer: usdPer,
         firstDates: all.reduce(function (o, s) { o[s] = hist[s].dates[0]; return o; }, {})
       };
     });
   }
 
+  /* Fama-French factors (refreshed once a day by the data workflow). */
+  var factorFiles = {};
+  function factors(region) {
+    if (!factorFiles[region]) {
+      factorFiles[region] = getJSON(BASE + "factors/" + region + ".json?v=" + new Date().toISOString().slice(0, 10))
+        .catch(function (e) { delete factorFiles[region]; throw e; });
+    }
+    return factorFiles[region];
+  }
+
   window.PALive = {
+    factors: factors,
     base: BASE,
     loadManifest: loadManifest,
     buildDataset: buildDataset,

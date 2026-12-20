@@ -157,7 +157,7 @@ window.PA_INFO = {
   // ----------------------------------------------------------- settings
   period: {
     group: "Settings", title: "Analysis period",
-    what: "The dates used for every number and chart on the page: the last 1, 3, 5 or 10 years, the full common history, or custom dates.",
+    what: "The dates used for every number and chart on the page: the last 1, 3, 5, 10 or 20 years, the full common history (from 2000 at most), or custom dates.",
     formula: "Only dates where every asset (and the benchmark) has a price are kept.",
     read: "Results depend strongly on the period: a portfolio can look safe in a calm decade and fragile in a crisis. Try different windows."
   },
@@ -200,14 +200,14 @@ window.PA_INFO = {
   live_data: {
     group: "Data", title: "Live data",
     what: "Prices for about 150 assets are downloaded from Yahoo Finance every 30 minutes by a GitHub workflow and published as files. This page reads them every time it is opened and checks for new ones every 5 minutes while it stays open.",
-    formula: "History: 10 years of daily adjusted closes, refreshed daily. Quotes: latest price and 5-minute intraday prices, every 30 minutes. The latest quote is appended to the history, so the last day is current.",
+    formula: "History: daily adjusted closes since 2000, refreshed daily and checked for suspicious jumps, frozen or stale prices (a 'check' tag appears on the price card). Quotes: latest price and 5-minute intraday prices, every 30 minutes. Fama-French factors: once a day.",
     read: "Prices can be up to about 30 minutes old, plus the delay of each exchange on Yahoo Finance. Use the share link to send someone this exact portfolio and settings."
   },
   asset_search: {
     group: "Data", title: "Adding assets",
     what: "Search the tracked assets by symbol, name or category (for example 'gold', 'bond', 'Italian'). Up to 8 assets per portfolio.",
     formula: "Symbols use Yahoo Finance conventions: ^GSPC (index), VWCE.DE (Xetra), ENI.MI (Milan), EURUSD=X (currency), BTC-USD (crypto).",
-    read: "A new asset gets an equal-share weight; the other weights stay as they are and everything is scaled to 100%. Click an item in the ticker tape to add it too."
+    read: "A new asset gets an equal-share weight; the other weights stay as they are and everything is scaled to 100%. Not in the list? The search offers a link to request any Yahoo Finance ticker: a bot checks it and adds it within minutes."
   },
   adjusted_prices: {
     group: "Data", title: "Adjusted prices and common dates",
@@ -224,7 +224,7 @@ window.PA_INFO = {
   zoom: {
     group: "Charts", title: "Zoom and pan",
     what: "The time charts share one zoom: zoom one and the others follow, and a hairline follows the pointer on all of them at once.",
-    formula: "Drag to zoom · Shift+drag to pan · Ctrl+wheel to zoom · pinch on touch screens · double-click or Reset zoom to go back",
+    formula: "Drag to zoom; Shift+drag to pan; Ctrl+wheel to zoom; pinch on touch screens; double-click or Reset zoom to go back",
     read: "Zooming only changes the view. To recompute every metric on a shorter window, use the period buttons above the charts."
   },
   rolling_window: {
@@ -324,5 +324,55 @@ window.PA_INFO = {
     what: "Every metric for the portfolio and for each asset, over the same period.",
     formula: "Same formulas as the tiles above.",
     read: "Compare the portfolio column with the single assets: diversification shows up as lower volatility and drawdown than most of its parts."
+  },
+
+  // ------------------------------------------------------------ models
+  compare: {
+    group: "Portfolios", title: "Pinned portfolio",
+    what: "A snapshot of the weights at the moment you pin them. Change the weights afterwards and both portfolios are drawn on the growth and drawdown charts, with a table of the differences.",
+    formula: "Both are computed on the same dates, currency and rebalancing rule. The pinned weights travel in the share link.",
+    read: "Useful to answer 'what if I added gold?' or 'is the optimized mix really better than mine?' without losing the starting point."
+  },
+  ledoit_wolf: {
+    group: "Models", title: "Ledoit-Wolf covariance shrinkage",
+    what: "The sample covariance is noisy, and optimizers amplify the noise: they pile into assets whose risk or correlations happen to look low. Shrinkage blends the sample estimate with a simple, stable target: every asset keeps its own variance, and every correlation is replaced by the average correlation.",
+    formula: "Σ = δ F + (1 − δ) S,   F_ij = r̄ σ_i σ_j,   δ chosen to minimize the expected squared error (Ledoit and Wolf, 2004)",
+    read: "δ near 0: the data is informative enough, little change. Larger δ: the sample is too short for that many assets, and the optimized weights become less extreme. Used by the frontier, the presets and the backtest."
+  },
+  black_litterman: {
+    group: "Models", title: "Black-Litterman",
+    what: "Instead of historical means, it starts from the returns that would make a reference portfolio optimal (implied returns), then moves them towards your views, as far as your confidence in each view allows.",
+    formula: "π = δ Σ w_ref;   μ = π + τΣP'(PτΣP' + Ω)⁻¹(Q − Pπ);   Ω_k = (1 − c)/c · p_k τΣ p_k';   δ = risk aversion, τ = 0.05",
+    read: "With no views you get back the starting weights. A view held with 100% confidence is matched almost exactly; at 50% it moves the returns about halfway. The weights stay diversified because only the assets in your views (and their correlated peers) move."
+  },
+  walk_forward: {
+    group: "Models", title: "Out-of-sample (walk-forward) backtest",
+    what: "The optimizers on the Optimize tab use hindsight: they see the whole period, including the returns they are judged on. Here, at every rebalancing date each rule only sees the previous one to three years, picks its weights, and holds them until the next date.",
+    formula: "Weights set at the close of day t from returns t − L + 1 … t; cost = bp × Σ|w_new − w_drifted| charged on the rebalancing day. If no asset beat cash in the window, Max Sharpe holds the minimum-variance mix.",
+    read: "Compare the out-of-sample Sharpe ratios with the in-sample ones: the gap is the price of estimation error. Simple rules (equal weight, risk parity, min variance) often hold up better than Max Sharpe, which chases past winners and trades a lot."
+  },
+  var_backtest: {
+    group: "Models", title: "VaR models and their backtest",
+    what: "Four ways to forecast tomorrow's Value at Risk from data up to today: the historical quantile and a normal distribution on the last 250 days, RiskMetrics EWMA volatility (λ = 0.94), and GARCH(1,1), re-estimated every 250 days on all data so far.",
+    formula: "GARCH: σ²_{t+1} = ω + α ε²_t + β σ²_t, with ω = v(1 − α − β). Kupiec: LR = −2 ln[(1−p)^(n−x) p^x] + 2 ln[(1−x/n)^(n−x) (x/n)^x] ~ χ²(1). Christoffersen: likelihood ratio of breach after breach vs after no breach ~ χ²(1).",
+    read: "A good model has about the expected number of breaches (Kupiec p-value above 0.05) and no clusters (Christoffersen p-value above 0.05). Static models tend to fail in volatile years because they react slowly; EWMA and GARCH adapt. Basel zone: green below the 95% binomial quantile, red beyond 99.99%."
+  },
+  stress: {
+    group: "Models", title: "Historical stress tests",
+    what: "How the portfolio, held without rebalancing, would have done in eleven market episodes since 2000, from the S&P 500's peak to its trough (or the start and end of the shock).",
+    formula: "Return = Σ w_i (P_i,end / P_i,start − 1), with each asset's own prices in the chosen currency. Assets without prices are left out and the others scaled up (marked *).",
+    read: "A stress test asks 'what if it happened again'. Look for scenarios where the portfolio falls as much as the stock market: that is where diversification did not work. Note that bonds fell with stocks in 2022."
+  },
+  factors: {
+    group: "Models", title: "Fama-French factor regression",
+    what: "Explains the portfolio's daily returns over cash with six well-known return drivers: the stock market, size, value, profitability, investment and momentum, published by Kenneth French.",
+    formula: "r_p − rf = α + β_MKT MKT + β_SMB SMB + β_HML HML + β_RMW RMW + β_CMA CMA + β_MOM MOM + ε, by least squares with Newey-West standard errors",
+    read: "A beta of 1 on the market means the portfolio moves one for one with stocks. Positive HML = value tilt, negative = growth tilt; positive SMB = small companies. Alpha is the part not explained by the factors; with |t| below 2 it may just be luck. Factors are in US dollars, so the regression uses the portfolio in dollars."
+  },
+  holdings: {
+    group: "Portfolios", title: "Positions and profit or loss",
+    what: "Enter the units you own and the price you paid; the table values them at the latest price and splits the profit or loss in your currency between the asset's price and the exchange rate.",
+    formula: "Value = units × price × FX_now;   P&L = units × (price × FX_now − cost × FX_buy);   FX effect = units × cost × (FX_now − FX_buy)",
+    read: "Without a purchase date, today's exchange rate is used for the cost, so the FX effect is zero. Positions are saved in this browser only and never leave it."
   }
 };

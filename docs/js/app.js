@@ -9,7 +9,7 @@
 (function () {
   "use strict";
 
-  var E = window.PAEngine, INFO = window.PA_INFO, L = window.PALive, C = window.PACharts, CFG = window.PA_CONFIG;
+  var E = window.PAEngine, M = window.PAModels, S = window.PASections, INFO = window.PA_INFO, L = window.PALive, C = window.PACharts, CFG = window.PA_CONFIG;
 
   // ------------------------------------------------------------------ state
   var state = {
@@ -20,6 +20,9 @@
     period: "5Y", start: null, end: null,
     rebalance: "monthly", rf: 0.02, level: 0.95, window: 126, cap: 1, logScale: false,
     mc: { amount: 10000, years: 5, block: 20 },
+    tab: "overview",
+    estimator: "ledoit_wolf",   // covariance used by the optimizers
+    compare: null,              // pinned portfolio {symbol: weight %}
     fileName: ""
   };
   var dataset = null;          // {data, benchmarkPrices, benchmark, currencies, base}
@@ -187,6 +190,15 @@
     if (h.has("v")) out.level = Number(h.get("v")) / 100;
     if (h.has("w")) out.window = Number(h.get("w"));
     if (h.has("cap")) out.cap = Number(h.get("cap")) / 100;
+    if (h.has("t") && TABS.indexOf(h.get("t")) > -1) out.tab = h.get("t");
+    if (h.has("cov")) out.estimator = h.get("cov") === "sample" ? "sample" : "ledoit_wolf";
+    if (h.get("cmp")) {
+      out.compare = {};
+      h.get("cmp").split(",").slice(0, CFG.maxAssets).forEach(function (part) {
+        var i = part.lastIndexOf(":"), v = Number(part.slice(i + 1));
+        if (i > 0 && isFinite(v) && v >= 0) out.compare[part.slice(0, i).trim()] = v;
+      });
+    }
     return out;
   }
   function writeHash() {
@@ -194,13 +206,17 @@
     var p = state.symbols.map(function (s) { return s + ":" + (Math.round(state.weights[s] * 10) / 10); }).join(",");
     var q = "p=" + p + "&b=" + (state.benchmark || "") + "&c=" + (state.base || "local") + "&r=" + state.period +
       "&rb=" + state.rebalance + "&rf=" + Math.round(state.rf * 10000) / 100 + "&v=" + Math.round(state.level * 100) +
-      "&w=" + state.window + "&cap=" + Math.round(state.cap * 100);
+      "&w=" + state.window + "&cap=" + Math.round(state.cap * 100) + "&cov=" + (state.estimator === "sample" ? "sample" : "lw") +
+      "&t=" + state.tab;
+    if (state.compare) q += "&cmp=" + Object.keys(state.compare).map(function (k) { return k + ":" + Math.round(state.compare[k] * 10) / 10; }).join(",");
     if (location.hash.slice(1) !== q) history.replaceState(null, "", "#" + q);
   }
 
   // ---------------------------------------------------------------- startup
   function start() {
     C.setup();
+    window.PAApp = { last: function () { return last; } };
+    S.bind(api());
     C.onZoom(function (range) { $("reset-zoom").hidden = !range; });
     fillInfoSlots();
     renderMethodology();
@@ -231,8 +247,12 @@
     state.weights = {}; syms.forEach(function (s) { state.weights[s] = hs.weights && hs.weights[s] !== undefined ? hs.weights[s] : 100 / syms.length; });
     state.benchmark = hs.benchmark !== undefined ? (ok[hs.benchmark] ? hs.benchmark : "") : (ok[m.default_benchmark] ? m.default_benchmark : "");
     if (hs.base !== undefined) state.base = hs.base;
-    ["period", "rebalance", "rf", "level", "window", "cap"].forEach(function (k) { if (hs[k] !== undefined && hs[k] === hs[k]) state[k] = hs[k]; });
-    syncControls();
+    ["period", "rebalance", "rf", "level", "window", "cap", "tab", "estimator"].forEach(function (k) { if (hs[k] !== undefined && hs[k] === hs[k]) state[k] = hs[k]; });
+    if (hs.compare) {
+      var cmp = {}; Object.keys(hs.compare).forEach(function (s) { if (ok[s]) cmp[s] = hs.compare[s]; });
+      state.compare = Object.keys(cmp).length ? cmp : null;
+    }
+    syncControls(); showTab(state.tab, true);
     document.body.classList.remove("mode-file", "mode-sample"); document.body.classList.add("mode-live");
     if (m.simulated) $("dev-banner").hidden = false;
     renderStatus(); renderTape(); buildSearch(); buildBenchmark(); buildWeights();
@@ -254,12 +274,12 @@
     state.fileName = label;
     state.symbols = parsed.assets.slice();
     state.weights = {}; parsed.assets.forEach(function (a) { state.weights[a] = 100 / parsed.assets.length; });
-    state.benchmark = "";
+    state.benchmark = ""; state.compare = null;
     state.period = "MAX";
     dataset = { data: parsed, benchmarkPrices: null, benchmark: null, currencies: {}, base: null };
     document.body.classList.remove("mode-live"); document.body.classList.add(state.mode === "file" ? "mode-file" : "mode-sample");
     if (state.mode === "file") document.body.classList.remove("mode-sample");
-    syncControls(); renderStatus(); renderQuotes(); renderTape(); buildBenchmark(); buildWeights();
+    syncControls(); showTab(state.tab, true); renderStatus(); renderQuotes(); renderTape(); buildBenchmark(); buildWeights();
     cache.key = ""; datasetVersion++;
     compute({ reveal: true });
   }
@@ -268,6 +288,7 @@
     $("rebalance").value = state.rebalance; $("rf").value = Math.round(state.rf * 10000) / 100;
     $("var-level").value = String(state.level); $("window").value = String(state.window);
     $("max-weight").value = Math.round(state.cap * 100); $("base-currency").value = state.base || "local";
+    $("estimator").value = state.estimator;
     markPeriod();
   }
 
@@ -278,7 +299,8 @@
     opts = opts || {};
     var v = ++datasetVersion;
     setBusy(true);
-    return L.buildDataset(state.symbols, { base: state.base, benchmark: state.benchmark || null }).then(function (ds) {
+    var extra = state.compare ? Object.keys(state.compare).filter(function (s) { return state.symbols.indexOf(s) === -1; }) : [];
+    return L.buildDataset(state.symbols, { base: state.base, benchmark: state.benchmark || null, extra: extra }).then(function (ds) {
       if (v !== datasetVersion) return;
       if (ds.data.dates.length < 3) throw new Error("These assets have no dates in common.");
       dataset = ds; cache.key = "";
@@ -299,13 +321,13 @@
       renderStatus(); renderTape();
       if (m.updated_at !== prev) {
         renderQuotes(true);
-        loadDataset({ reveal: false }).then(function () { toast("Prices updated · " + timeHM(m.updated_at)); });
+        loadDataset({ reveal: false }).then(function () { toast("Prices updated at " + timeHM(m.updated_at)); });
       }
     }).catch(function () { /* keep showing the last data */ });
   }
 
   // ---------------------------------------------------------------- period
-  var PERIOD_YEARS = { "1Y": 1, "3Y": 3, "5Y": 5, "10Y": 10, "MAX": 0 };
+  var PERIOD_YEARS = { "1Y": 1, "3Y": 3, "5Y": 5, "10Y": 10, "20Y": 20, "MAX": 0 };
   function shiftYears(iso, years) {
     var d = new Date(iso + "T00:00:00Z"); d.setUTCFullYear(d.getUTCFullYear() - years);
     return d.toISOString().slice(0, 10);
@@ -385,7 +407,7 @@
   }
   function updateTotal() {
     var total = state.symbols.reduce(function (sum, s) { return sum + state.weights[s]; }, 0);
-    $("weights-total").textContent = Math.abs(total - 100) < 0.05 ? "Total 100%" : "Total " + total.toFixed(1) + "% · scaled to 100% in the analysis";
+    $("weights-total").textContent = Math.abs(total - 100) < 0.05 ? "Total 100%" : "Total " + total.toFixed(1) + "%, scaled to 100% in the analysis";
   }
   function markPreset(key) {
     document.querySelectorAll("[data-preset]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-preset") === key)); });
@@ -406,7 +428,7 @@
     state.symbols.push(s);
     state.weights[s] = Math.round(100 / state.symbols.length);
     buildWeights(); markPreset(null); loadDataset({ reveal: true });
-    toast("Added " + s + " · " + assetName(s));
+    toast("Added " + s + " (" + assetName(s) + ")");
   }
   function removeAsset(s) {
     state.symbols = state.symbols.filter(function (x) { return x !== s; });
@@ -429,7 +451,12 @@
         else if (name.indexOf(q) > -1 || a.category.toLowerCase().indexOf(q) > -1) contains.push(a);
       });
       items = starts.concat(contains).slice(0, 8);
-      if (!items.length) { list.appendChild(el("li", { class: "empty", text: "No match among " + all.length + " tracked assets" })); }
+      if (!items.length) {
+        var raw = input.value.trim().toUpperCase().slice(0, 15);
+        var href = CFG.repoUrl + "/issues/new?template=ticker-request.yml&title=" + encodeURIComponent("[Ticker] " + raw) + "&ticker=" + encodeURIComponent(raw);
+        list.appendChild(el("li", { class: "empty" }, ["No match among " + all.length + " tracked assets. ",
+          el("a", { href: href, target: "_blank", rel: "noopener", text: "Request " + (raw || "a ticker") + " on GitHub" })]));
+      }
       items.forEach(function (a, i) {
         var q2 = a.quote || {}, ch = q2.change;
         var li = el("li", { role: "option", id: "opt-" + i, "aria-selected": "false" }, [
@@ -467,7 +494,7 @@
       universe().forEach(function (a) { (groups[a.category] = groups[a.category] || []).push(a); });
       Object.keys(groups).forEach(function (g) {
         var og = el("optgroup", { label: g });
-        groups[g].forEach(function (a) { og.appendChild(el("option", { value: a.symbol, text: a.symbol + " · " + a.name })); });
+        groups[g].forEach(function (a) { og.appendChild(el("option", { value: a.symbol, text: a.symbol + ", " + a.name })); });
         s.appendChild(og);
       });
     } else {
@@ -501,6 +528,25 @@
   bind("mc-years", function (v) { state.mc.years = Number(v); });
   bind("mc-block", function (v) { state.mc.block = Number(v); });
   $("reset-zoom").addEventListener("click", function () { C.resetZoom(); });
+  $("estimator").addEventListener("change", function () { state.estimator = $("estimator").value; cache.key = ""; compute({ animate: true }); });
+  $("pin-portfolio").addEventListener("click", function () {
+    var w = {}; state.symbols.forEach(function (s) { w[s] = state.weights[s]; });
+    state.compare = w; toast("Pinned. Change the weights to compare with it");
+    loadDataset({});
+  });
+  $("unpin-portfolio").addEventListener("click", function () { state.compare = null; loadDataset({}); });
+  document.querySelectorAll("#tabs [role=tab]").forEach(function (b) {
+    b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); });
+    b.addEventListener("keydown", function (e) {
+      var i = TABS.indexOf(b.getAttribute("data-tab"));
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        var next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+        showTab(next); $("tabbtn-" + next).focus();
+      }
+    });
+  });
+  $("print-report").addEventListener("click", printReport);
 
   $("file-input").addEventListener("change", function (e) {
     var file = e.target.files[0];
@@ -563,17 +609,33 @@
         weights: weights, rebalance: state.rebalance, rf: state.rf, level: state.level,
         benchmark: benchName, benchmarkPrices: bp, maxWeight: Math.max(state.cap, minCap)
       });
-      var s = report._series, m = s.moments;
-      var key = [data.assets.join(","), data.dates[0], data.dates[data.dates.length - 1], state.cap, state.rf, dataset.base].join("|");
+      var s = report._series, m = s.moments, cap = Math.max(state.cap, minCap);
+      // The optimizers use the chosen covariance estimator; descriptive risk keeps the sample covariance.
+      var lw = state.estimator === "ledoit_wolf" ? M.ledoitWolf(s.assetReturns) : null;
+      var opt = lw ? { mu: m.mu, cov: lw.cov } : m;
+      var key = [data.assets.join(","), data.dates[0], data.dates[data.dates.length - 1], state.cap, state.rf, dataset.base, state.estimator].join("|");
       if (cache.key !== key) {
         cache.key = key;
-        var cap = Math.max(state.cap, minCap);
-        cache.frontier = E.frontier(m.mu, m.cov, cap, s.rfA, 90);
+        cache.frontier = E.frontier(opt.mu, opt.cov, cap, s.rfA, 90);
         cache.cloud = E.randomPortfolios(data.assets.length, 2500, 42, cap).map(function (w) {
-          var st = E.portfolioStats(w, m.mu, m.cov, s.rfA); st.weights = w; return st;
+          var st = E.portfolioStats(w, opt.mu, opt.cov, s.rfA); st.weights = w; return st;
         });
+        cache.optimal = null;
+        if (lw) {
+          cache.optimal = {};
+          [["min_variance", E.minVariance(opt.cov, cap)], ["max_sharpe", E.maxSharpe(opt.mu, opt.cov, s.rfA, cap)], ["risk_parity", E.riskParity(opt.cov)]]
+            .forEach(function (pair) {
+              var st = E.portfolioStats(pair[1], opt.mu, opt.cov, s.rfA), w = {};
+              data.assets.forEach(function (a, i) { w[a] = pair[1][i]; });
+              cache.optimal[pair[0]] = { weights: w, "return": st["return"], volatility: st.volatility, sharpe: st.sharpe };
+            });
+        }
       }
-      last = { report: report, data: data, benchmarkPrices: bp, benchmarkName: benchName };
+      if (cache.optimal) report.optimal = cache.optimal;
+      var cmp = null;
+      if (state.compare && dataset.extraPrices !== undefined) cmp = compareSeries(data, i0, i1);
+      last = { report: report, data: data, benchmarkPrices: bp, benchmarkName: benchName, opt: opt,
+        shrinkage: lw ? lw.delta : null, compare: cmp, range: [i0, i1] };
       $("data-error").hidden = true;
       $("start").min = full.dates[0]; $("start").max = full.dates[full.dates.length - 1];
       $("end").min = full.dates[0]; $("end").max = full.dates[full.dates.length - 1];
@@ -587,19 +649,123 @@
   }
 
   // ----------------------------------------------------------------- render
+  var TABS = ["overview", "risk", "optimize", "backtest", "stress", "factors", "projection", "holdings", "details"];
+  var renderVersion = 0, renderedTab = {};
   function render(res, opts) {
     opts = opts || {};
-    var o = { reveal: !!opts.reveal, animate: opts.animate !== false };
-    renderPeriodNote(res); renderKpis(res);
-    renderGrowth(res, o); renderDrawdown(res, o); renderRolling(res, o);
-    renderFrontier(res, o); renderOptimalTable(res); renderRisk(res, o); renderDistribution(res, o); renderMonteCarlo(res, o);
-    renderMonthly(res, o); renderMetrics(res); renderCorrelation(res, o);
+    renderVersion++;
+    renderPeriodNote(res); renderHero(res); renderKpis(res);
+    renderTab(state.tab, opts);
+  }
+  function renderTab(tab, opts) {
+    if (!last) return;
+    opts = opts || {};
+    var res = last, o = { reveal: !!opts.reveal, animate: opts.animate !== false };
+    renderedTab[tab] = renderVersion;
+    if (tab === "overview") { renderGrowth(res, o); renderCompare(res); renderDrawdown(res, o); renderMonthly(res, o); }
+    else if (tab === "risk") { S.riskModels(api(), res, o); renderRolling(res, o); renderRisk(res, o); renderDistribution(res, o); renderCorrelation(res, o); }
+    else if (tab === "optimize") { renderFrontier(res, o); renderOptimalTable(res); S.blackLitterman(api(), res, o); }
+    else if (tab === "backtest") S.backtest(api(), res, o);
+    else if (tab === "stress") S.stress(api(), res, o);
+    else if (tab === "factors") S.factors(api(), res, o);
+    else if (tab === "projection") renderMonteCarlo(res, o);
+    else if (tab === "holdings") S.holdings(api(), res, o);
+    else if (tab === "details") renderMetrics(res);
+  }
+  function showTab(tab, quiet) {
+    if (TABS.indexOf(tab) === -1) tab = "overview";
+    state.tab = tab;
+    TABS.forEach(function (t) {
+      var on = t === tab;
+      $("tab-" + t).hidden = !on;
+      $("tabbtn-" + t).setAttribute("aria-selected", String(on));
+      $("tabbtn-" + t).tabIndex = on ? 0 : -1;
+    });
+    if (!quiet) writeHash();
+    if (last && renderedTab[tab] !== renderVersion) renderTab(tab, { reveal: true });
+  }
+
+  /* One sentence that says what happened to this portfolio, in plain words. */
+  function renderHero(res) {
+    var r = res.report, p = r.summary.Portfolio, years = r.period.observations / E.P;
+    var mix = res.data.assets.map(function (a) { return pct(r.weights[a], 0) + " " + a; }).join(", ");
+    var cur = dataset.base ? ({ USD: "US dollars", EUR: "euros", GBP: "pounds", CHF: "Swiss francs", JPY: "yen" }[dataset.base] || dataset.base) : "local currencies";
+    $("hero-mix").textContent = mix + (state.mode === "live" ? ", measured in " + cur : "") + ", rebalanced " +
+      ({ daily: "daily", monthly: "monthly", quarterly: "quarterly", none: "never" }[r.settings.rebalance]) + ".";
+    var h = $("hero-sentence"); h.textContent = "";
+    function b(text, cls) { return el("b", { class: cls || null, text: text }); }
+    var span = years >= 1.5 ? "Over the last " + (years < 9.5 ? years.toFixed(1).replace(/\.0$/, "") : Math.round(years)) + " years" : "Over the last " + Math.round(years * 12) + " months";
+    var verb = p.cagr >= 0 ? " this portfolio grew " : " this portfolio lost ";
+    [span + verb, b(pct(Math.abs(p.cagr), 1) + " a year"), " with a volatility of ", b(pct(p.volatility, 1)), ". Its worst fall was ",
+      b(pct(p.max_drawdown, 1), "neg"), d(r.drawdown)].forEach(function (x) { h.appendChild(typeof x === "string" ? document.createTextNode(x) : x); });
+    function d(dd) { return dd.recovery ? ", and it took " + Math.round(dd.periods_to_recovery / 21) + " months to recover." : " and it has not recovered yet."; }
+    if (r.benchmark && res.benchmarkName) {
+      var bench = res.benchmarkPrices ? null : r.summary[res.benchmarkName];
+      var bc = bench ? bench.cagr : E.summary(r._series.benchmarkReturns, r.settings.risk_free, r.settings.var_level).cagr;
+      var diff = p.cagr - bc;
+      [" It ", diff >= 0 ? "beat " : "trailed ", res.benchmarkName, " by ", b(Math.abs(diff * 100).toFixed(1) + " points a year", diff >= 0 ? "pos" : "neg"), "."]
+        .forEach(function (x) { h.appendChild(typeof x === "string" ? document.createTextNode(x) : x); });
+    }
+  }
+
+  /* Pinned portfolio: returns over the same dates, for the comparison. */
+  function compareSeries(data, i0, i1) {
+    var full = dataset.data, w = state.compare, syms = Object.keys(w);
+    var cols = syms.map(function (s) {
+      var j = full.assets.indexOf(s);
+      if (j > -1) return full.prices.slice(i0, i1 + 1).map(function (row) { return row[j]; });
+      return dataset.extraPrices[s] ? dataset.extraPrices[s].slice(i0, i1 + 1) : null;
+    });
+    if (cols.some(function (c) { return !c; })) return null;
+    var d = { assets: syms, dates: data.dates, prices: data.dates.map(function (_, t) { return cols.map(function (c) { return c[t]; }); }) };
+    var target = E.normalizeWeights(w, syms), sim = E.simulate(d, target, state.rebalance);
+    return { name: "Pinned", returns: sim.returns, summary: E.summary(sim.returns, state.rf, state.level), weights: target, assets: syms };
+  }
+  function renderCompare(res) {
+    var c = res.compare, t = $("compare-table");
+    $("unpin-portfolio").hidden = !state.compare; $("pin-portfolio").textContent = state.compare ? "Pin current weights instead" : "Pin this portfolio";
+    t.hidden = !c; t.textContent = "";
+    if (!c) { $("compare-note").textContent = "Pin the current weights, then change them: both portfolios are drawn on the charts and compared here."; return; }
+    $("compare-note").textContent = "Pinned: " + c.assets.map(function (a, i) { return pct(c.weights[i], 0) + " " + a; }).join(", ") + ".";
+    var p = res.report.summary.Portfolio, rows = [["CAGR", "cagr", pct, 1], ["Volatility", "volatility", pct, -1], ["Sharpe ratio", "sharpe", num, 1],
+      ["Max drawdown", "max_drawdown", pct, 1], ["VaR " + Math.round(state.level * 100) + "%, 1 day", "var_historical", pct, -1]];
+    t.appendChild(el("thead", null, [el("tr", null, [el("th", { text: "" }), el("th", { text: "Current" }), el("th", { text: "Pinned" }), el("th", { text: "Difference" })])]));
+    var tb = el("tbody");
+    rows.forEach(function (row) {
+      var a = p[row[1]], bb = c.summary[row[1]], diff = a - bb, better = diff * row[3] > 0;
+      tb.appendChild(el("tr", null, [el("th", { scope: "row", text: row[0] }), el("td", { text: row[2](a) }), el("td", { text: row[2](bb) }),
+        el("td", { class: Math.abs(diff) < 1e-12 ? "muted" : (better ? "num-pos" : "num-neg"), text: (diff > 0 ? "+" : diff < 0 ? MINUS : "") + row[2](Math.abs(diff)) })]));
+    });
+    t.appendChild(tb);
+  }
+
+  /* A printable report: the overview, risk and stress tabs one after the other. */
+  function printReport() {
+    if (!last) return;
+    var keep = state.tab, panels = ["overview", "risk", "stress"];
+    document.body.classList.add("printing");
+    panels.forEach(function (t) { $("tab-" + t).setAttribute("data-print", ""); $("tab-" + t).hidden = false; if (renderedTab[t] !== renderVersion) renderTab(t, { animate: false }); });
+    setTimeout(function () { window.print(); }, 400);
+    window.addEventListener("afterprint", function done() {
+      window.removeEventListener("afterprint", done);
+      document.body.classList.remove("printing");
+      panels.forEach(function (t) { $("tab-" + t).removeAttribute("data-print"); });
+      showTab(keep, true);
+    });
+  }
+
+  /* What sections.js needs from the app. */
+  function api() {
+    return { state: state, get dataset() { return dataset; }, el: el, $: $, pct: pct, num: num, fmtDate: fmtDate, money: money, css: css,
+      seriesColor: seriesColor, infoButton: infoButton, fillInfoSlots: fillInfoSlots, toast: toast, storage: storage,
+      setWeights: setWeights, markPreset: markPreset, compute: compute, writeHash: writeHash, MINUS: MINUS,
+      showTab: showTab, version: renderVersion, debounce: debounce };
   }
 
   function renderPeriodNote(res) {
     var p = res.report.period, cur = dataset.base ? "in " + dataset.base : "in local currencies";
-    $("period-note").textContent = fmtDate(p.start) + " to " + fmtDate(p.end) + " · " + p.observations.toLocaleString("en-US") +
-      " daily returns" + (state.mode === "live" ? " · " + cur : "");
+    $("period-note").textContent = "From " + fmtDate(p.start) + " to " + fmtDate(p.end) + ", " + p.observations.toLocaleString("en-US") +
+      " daily returns" + (state.mode === "live" ? ", " + cur : "") + ". Past results do not predict future ones.";
   }
 
   // KPI tiles: built once, then values count up to their new level.
@@ -609,12 +775,12 @@
     ["sharpe", "Sharpe ratio", function (r) { return r.summary.Portfolio.sharpe; }, num, function (r) { return "Risk-free rate " + pct(r.settings.risk_free); }],
     ["sortino", "Sortino ratio", function (r) { return r.summary.Portfolio.sortino; }, num, function () { return "Downside deviation below risk-free"; }],
     ["max_drawdown", "Max drawdown", function (r) { return r.summary.Portfolio.max_drawdown; }, pct, function (r) { return fmtDate(r.drawdown.peak) + " → " + fmtDate(r.drawdown.trough); }],
-    ["var_historical", function (r) { return "VaR " + Math.round(r.settings.var_level * 100) + "%, 1 day"; }, function (r) { return r.summary.Portfolio.var_historical; }, pct, function (r) { return "Historical · Gaussian " + pct(r.summary.Portfolio.var_gaussian); }],
+    ["var_historical", function (r) { return "VaR " + Math.round(r.settings.var_level * 100) + "%, 1 day"; }, function (r) { return r.summary.Portfolio.var_historical; }, pct, function (r) { return "Historical; Gaussian gives " + pct(r.summary.Portfolio.var_gaussian); }],
     ["cvar_historical", function (r) { return "CVaR " + Math.round(r.settings.var_level * 100) + "%, 1 day"; }, function (r) { return r.summary.Portfolio.cvar_historical; }, pct, function () { return "Average loss beyond VaR"; }],
     ["diversification_ratio", "Diversification ratio", function (r) { return r.risk.diversification_ratio; }, num, function () { return "1.00 = no diversification"; }]
   ];
   var BENCH_KPIS = [
-    ["beta", "Beta", function (r) { return r.benchmark.beta; }, num, function (r) { return "vs " + r.settings.benchmark + " · correlation " + num(r.benchmark.correlation); }],
+    ["beta", "Beta", function (r) { return r.benchmark.beta; }, num, function (r) { return "vs " + r.settings.benchmark + ", correlation " + num(r.benchmark.correlation); }],
     ["alpha", "Alpha", function (r) { return r.benchmark.alpha; }, pct, function (r) { return "vs " + r.settings.benchmark + ", annualized"; }],
     ["tracking_error", "Tracking error", function (r) { return r.benchmark.tracking_error; }, pct, function (r) { return "vs " + r.settings.benchmark; }],
     ["information_ratio", "Information ratio", function (r) { return r.benchmark.information_ratio; }, num, function (r) { return "vs " + r.settings.benchmark; }]
@@ -652,10 +818,10 @@
     if (state.mode === "live" && m) {
       var open = m.assets.some(function (a) { return a.quote && a.quote.market_open && a.type !== "crypto"; });
       pill.className = "pill " + (m.simulated ? "sim" : open ? "live" : "idle");
-      text = (m.simulated ? "Simulated data · " : open ? "Live · " : "Markets closed · ") + "updated " + timeHM(m.updated_at) + " (" + ago(m.updated_at) + ")";
+      text = (m.simulated ? "Simulated data, " : open ? "Live, " : "Markets closed, ") + "updated " + timeHM(m.updated_at) + " (" + ago(m.updated_at) + ")";
       pill.title = "Source: " + m.source + ". Refreshed about every " + m.refresh_minutes + " minutes; this page checks for new data every " + CFG.pollMinutes + " minutes.";
     } else if (state.mode === "file") {
-      pill.className = "pill idle"; text = "Your file · " + state.fileName;
+      pill.className = "pill idle"; text = "Your file: " + state.fileName;
     } else if (state.mode === "sample") {
       pill.className = "pill sim"; text = "Sample data (simulated)";
     } else {
@@ -664,8 +830,8 @@
     pill.appendChild(dot); pill.appendChild(document.createTextNode(text));
     var ds = $("data-status");
     ds.textContent = state.mode === "live" && m
-      ? universe().length + " assets tracked · " + (m.simulated ? "simulated prices" : "Yahoo Finance") + " · as of " + fmtDate(m.updated_at.slice(0, 10)) + " " + timeHM(m.updated_at)
-      : state.mode === "file" ? state.fileName + " · " + state.symbols.length + " assets" : state.mode === "sample" ? "Simulated sample · 4 assets" : "";
+      ? universe().length + " assets tracked from " + (m.simulated ? "simulated prices" : "Yahoo Finance") + ", as of " + fmtDate(m.updated_at.slice(0, 10)) + " " + timeHM(m.updated_at)
+      : state.mode === "file" ? state.fileName + ", " + state.symbols.length + " assets" : state.mode === "sample" ? "Simulated sample, 4 assets" : "";
   }
 
   function changeNode(ch, cls) {
@@ -706,7 +872,8 @@
       var card = el("article", { class: "quote" + (flash ? " flash" : ""), "aria-label": s + " quote" }, [
         el("div", { class: "quote-top" }, [
           el("span", { class: "weight-key", style: "background:" + (isBench ? css("--ink-2") : seriesColor(i)) }),
-          el("strong", { text: s }), status
+          el("strong", { text: s }),
+          a.quality && a.quality.length ? el("span", { class: "tag warn", text: "check", title: a.quality.join("\n") }) : null, status
         ]),
         el("div", { class: "quote-name", title: a.name }, [isBench ? el("span", { class: "tag", text: "Benchmark" }) : null, a.name]),
         el("div", { class: "quote-row" }, [
@@ -729,13 +896,13 @@
 
   function renderGrowth(res, o) {
     C.growth(res, { logScale: state.logScale, benchmarkPrices: res.benchmarkPrices, benchmarkName: res.benchmarkName,
-      reveal: o && o.reveal, animate: false });
+      compare: res.compare, reveal: o && o.reveal, animate: false });
   }
   function renderDrawdown(res, o) {
     var d = res.report.drawdown;
     $("drawdown-note").textContent = "Worst: " + pct(d.max_drawdown) + " from " + fmtDate(d.peak) + " to " + fmtDate(d.trough) +
       (d.recovery ? ", recovered on " + fmtDate(d.recovery) + " (" + d.periods_to_recovery + " trading days later)" : ", not recovered yet");
-    C.drawdown(res, { benchmarkReturns: benchmarkReturns(res), benchmarkName: res.benchmarkName, reveal: o.reveal });
+    C.drawdown(res, { benchmarkReturns: benchmarkReturns(res), benchmarkName: res.benchmarkName, compare: res.compare, reveal: o.reveal });
   }
   function renderRolling(res, o) {
     var r = res.report, s = r._series, k = state.window, br = benchmarkReturns(res);
@@ -763,7 +930,9 @@
   function weightsText(w, assets) { return assets.map(function (a, i) { return a + " " + pct(Array.isArray(w) ? w[i] : w[a], 1); }); }
 
   function renderFrontier(res, o) {
-    var r = res.report, s = r._series, m = s.moments, assets = res.data.assets;
+    var r = res.report, s = r._series, m = res.opt, assets = res.data.assets;
+    $("frontier-note").textContent = (res.shrinkage !== null ? "Covariance shrunk " + pct(res.shrinkage, 0) + " of the way to the constant-correlation target (Ledoit-Wolf). " : "Sample covariance. ") +
+      "Expected returns are historical means. Click any point to load its weights.";
     var toPoint = function (p) { return { x: p.volatility, y: p["return"], w: p.weights, sharpe: p.sharpe }; };
     var frontierPts = cache.frontier.map(toPoint), opt = r.optimal, tangent = opt.max_sharpe;
     var xs = frontierPts.map(function (p) { return p.x; }).concat(cache.cloud.map(function (p) { return p.volatility; }));
@@ -823,7 +992,7 @@
           tooltip: C.tooltip({ callbacks: {
             labelPointStyle: function (c) { return { pointStyle: c.dataset.pointStyle, rotation: 0 }; },
             title: function (it) { return it[0].dataset.label; },
-            label: function (c) { return "Return " + pct(c.raw.y, 1) + " · Volatility " + pct(c.raw.x, 1) + " · Sharpe " + num(c.raw.sharpe); },
+            label: function (c) { return "Return " + pct(c.raw.y, 1) + ", volatility " + pct(c.raw.x, 1) + ", Sharpe " + num(c.raw.sharpe); },
             afterBody: function (it) { var w = it[0].raw.w; return w ? weightsText(w, assets) : []; },
             footer: function (it) { return it[0].raw.w ? "Click to load these weights" : ""; }
           } })
@@ -833,7 +1002,7 @@
   }
 
   function renderOptimalTable(res) {
-    var r = res.report, s = r._series, m = s.moments, assets = res.data.assets, t = $("optimal-table");
+    var r = res.report, s = r._series, m = res.opt, assets = res.data.assets, t = $("optimal-table");
     t.textContent = "";
     var head = el("tr", null, [el("th", { scope: "col", text: "Portfolio" }), el("th", { scope: "col", text: "Return" }),
       el("th", { scope: "col", text: "Volatility" }), el("th", { scope: "col", text: "Sharpe" })]);
@@ -871,7 +1040,7 @@
 
   function renderRisk(res, o) {
     var r = res.report, assets = res.data.assets;
-    $("dr-note").textContent = "Portfolio volatility " + pct(r.risk.volatility, 1) + " · diversification ratio " + num(r.risk.diversification_ratio);
+    $("dr-note").textContent = "Portfolio volatility " + pct(r.risk.volatility, 1) + ", diversification ratio " + num(r.risk.diversification_ratio);
     var lg = C.legend(); lg.labels.pointStyle = "rect";
     C.draw("chart-risk", {
       type: "bar",
@@ -933,8 +1102,8 @@
     var series = function (q) { return mc.bands[q].map(function (v, i) { return { x: mc.years[i], y: v * amt }; }); };
     var n = mc.years.length - 1;
     $("mc-note").textContent = "After " + state.mc.years + (state.mc.years === 1 ? " year" : " years") + ": median " + compact(mc.bands[50][n] * amt) +
-      " · 90% of paths between " + compact(mc.bands[5][n] * amt) + " and " + compact(mc.bands[95][n] * amt) +
-      " · " + pct(mc.prob_loss, 1) + " of paths end below the amount invested.";
+      ". 90% of paths end between " + compact(mc.bands[5][n] * amt) + " and " + compact(mc.bands[95][n] * amt) +
+      "; " + pct(mc.prob_loss, 1) + " end below the amount invested.";
     var hidden = { borderColor: "transparent", pointRadius: 0, fill: false, borderWidth: 0, pointStyle: "rect" };
     var lg = C.legend(); lg.labels.filter = function (item) { return item.text.indexOf("percentile") === -1 || item.text.indexOf("–") > -1; };
     C.draw("chart-mc", {
