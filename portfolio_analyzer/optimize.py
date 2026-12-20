@@ -120,7 +120,7 @@ def random_portfolios(n_assets: int, n: int = 5000, seed: int = 0, max_weight: f
     """Uniform random long-only weights (Dirichlet(1,...,1)), rejecting those above the cap."""
     _check_cap(n_assets, max_weight)
     rng = np.random.default_rng(seed)
-    out = []
+    out: list[np.ndarray] = []
     while len(out) < n:
         w = rng.dirichlet(np.ones(n_assets), size=n)
         out.extend(w[np.all(w <= max_weight + 1e-12, axis=1)])

@@ -3,8 +3,10 @@
 The GitHub workflow (.github/workflows/update-data.yml) runs ``update()`` every
 30 minutes and publishes the result on the ``data`` branch:
 
-    manifest.json            every asset with its latest quote and an intraday sparkline
-    history/<SYMBOL>.json    ten years of daily close and adjusted close
+    manifest.json            every asset with its latest quote, intraday sparkline and data checks
+    history/<SYMBOL>.json    daily close and adjusted close since 2000 (or the first trading day)
+    custom.json              tickers added through the "Request a ticker" issue form
+    factors/<region>.json    Fama-French daily factors (see factors.py)
 
 The web dashboard reads those files every time it is opened. Downloads go
 through a small ``provider`` object so the logic can be tested without network.
@@ -29,6 +31,10 @@ META_KEYS = (
     "exchangeTimezoneName", "regularMarketPrice", "regularMarketTime", "previousClose", "currentTradingPeriod",
 )
 SPARK_POINTS = 96
+HISTORY_START = "2000-01-01"   # long enough for the dot-com and 2008 stress scenarios
+MAX_CUSTOM = 100               # cap on tickers added through issue requests
+SYMBOL_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.\-=^]{0,14}$")
+MOVE_LIMIT = {"crypto": 0.5, "fx": 0.1}  # one-day move flagged as suspicious; 0.35 for everything else
 
 
 # --------------------------------------------------------------------------- #
@@ -82,7 +88,7 @@ class YahooProvider:
 
 
 def _with_retries(fn, sleep=time.sleep, attempts: int = 3, waits=(2, 6)):
-    last = None
+    last: Exception = RuntimeError("no attempt made")
     for i in range(attempts):
         try:
             return fn()
@@ -97,12 +103,14 @@ def _with_retries(fn, sleep=time.sleep, attempts: int = 3, waits=(2, 6)):
 # Payloads
 # --------------------------------------------------------------------------- #
 
-def history_payload(symbol: str, frame: pd.DataFrame, meta: dict, fetched_at: str) -> dict:
-    """Daily close and adjusted close by local exchange date (one row per date)."""
+def history_payload(symbol: str, frame: pd.DataFrame, meta: dict, fetched_at: str | None, start: str | None = None) -> dict:
+    """Daily close and adjusted close by local exchange date (one row per date), from ``start`` on."""
     if frame is None or frame.empty or "Close" not in frame:
         raise ValueError(f"No daily prices for {symbol}")
     df = frame.dropna(subset=["Close"])
     df = df[df["Close"] > 0]
+    if start:
+        df = df[[d.strftime("%Y-%m-%d") >= start for d in df.index]]
     adj = df["Adj Close"] if "Adj Close" in df else df["Close"]
     adj = adj.fillna(df["Close"])
     dates = pd.Index([d.strftime("%Y-%m-%d") for d in df.index])
@@ -119,12 +127,48 @@ def history_payload(symbol: str, frame: pd.DataFrame, meta: dict, fetched_at: st
     }
 
 
+def quality_flags(payload: dict, kind: str, now: datetime) -> list[str]:
+    """Plain-language warnings about a price history: suspicious jumps, frozen prices, stale data."""
+    adj = np.asarray(payload["adjclose"], dtype=float)
+    dates = payload["dates"]
+    flags = []
+    if len(adj) > 1:
+        r = adj[1:] / adj[:-1] - 1.0
+        limit = MOVE_LIMIT.get(kind, 0.35)
+        for i in np.where(np.abs(r) > limit)[0][-3:]:
+            flags.append(f"One-day move of {r[i]:+.0%} on {dates[i + 1]}: check for a split or a bad price")
+        recent = adj[-250:]
+        run = longest = 0
+        for i in range(1, len(recent)):
+            run = run + 1 if recent[i] == recent[i - 1] else 0
+            longest = max(longest, run)
+        if longest >= 10:
+            flags.append(f"Price unchanged for {longest} days in a row in the last year")
+    age = (now.date() - datetime.fromisoformat(dates[-1]).date()).days
+    if age > (3 if kind == "crypto" else 7):
+        flags.append(f"No new daily price since {dates[-1]}")
+    return flags
+
+
+def load_custom(out_dir: Path) -> list[dict]:
+    """Tickers added through issue requests (stored on the data branch)."""
+    return (_read_json(Path(out_dir) / "custom.json") or {}).get("assets", [])
+
+
+def merge_universe(universe: dict, custom: list[dict]) -> dict:
+    known = {a["symbol"] for a in universe["assets"]}
+    extra = [a for a in custom if a["symbol"] not in known]
+    return {**universe, "assets": universe["assets"] + extra}
+
+
 def _market_open(meta: dict, now: datetime) -> bool | None:
     period = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
     start, end = period.get("start"), period.get("end")
     if start is None or end is None:
         return None
-    to_ts = lambda v: pd.Timestamp(v, unit="s", tz="UTC") if isinstance(v, (int, float)) else pd.Timestamp(v).tz_convert("UTC")
+    def to_ts(v):
+        return pd.Timestamp(v, unit="s", tz="UTC") if isinstance(v, (int, float)) else pd.Timestamp(v).tz_convert("UTC")
+
     return bool(to_ts(start) <= pd.Timestamp(now) <= to_ts(end))
 
 
@@ -207,24 +251,26 @@ def update(
         # Daily history, at most once every `history_max_age_hours`.
         hist_path = out_dir / entry["file"]
         fetched = old.get("history_fetched_at")
-        fresh = fetched and hist_path.exists() and (
+        fresh = fetched and hist_path.exists() and old.get("history_start") == HISTORY_START and (
             now - datetime.fromisoformat(fetched.replace("Z", "+00:00")) < timedelta(hours=history_max_age_hours))
         if fresh:
-            for k in ("history_fetched_at", "first_date", "last_date", "points"):
-                entry[k] = old.get(k)
+            for k in ("history_fetched_at", "history_start", "first_date", "last_date", "points", "quality"):
+                if k in old:
+                    entry[k] = old[k]
         else:
             try:
-                frame, meta = _with_retries(lambda: provider.history(sym, "10y", "1d"), sleep)
-                payload = history_payload(sym, frame, meta, stamp)
+                frame, meta = _with_retries(lambda: provider.history(sym, "max", "1d"), sleep)
+                payload = history_payload(sym, frame, meta, stamp, start=HISTORY_START)
                 if payload["currency"] and payload["currency"] != asset["currency"]:
                     entry["currency"] = payload["currency"]  # trust the exchange over the universe file
                 payload["currency"] = entry["currency"]
                 _write_json(hist_path, payload)
-                entry.update(history_fetched_at=stamp, first_date=payload["dates"][0],
-                             last_date=payload["dates"][-1], points=len(payload["dates"]))
+                entry.update(history_fetched_at=stamp, history_start=HISTORY_START, first_date=payload["dates"][0],
+                             last_date=payload["dates"][-1], points=len(payload["dates"]),
+                             quality=quality_flags(payload, asset["type"], now))
             except Exception as exc:
                 errors.append(f"history: {exc}")
-                for k in ("history_fetched_at", "first_date", "last_date", "points"):
+                for k in ("history_fetched_at", "history_start", "first_date", "last_date", "points", "quality"):
                     if k in old:
                         entry[k] = old[k]
 
@@ -285,8 +331,8 @@ def simulate_dataset(out_dir: Path, universe: dict | None = None, now: datetime 
     now = now or datetime.now(timezone.utc)
     rng = np.random.default_rng(seed)
     end = pd.Timestamp(now.date())
-    business = pd.bdate_range(end - pd.DateOffset(years=10), end)
-    calendar = pd.date_range(end - pd.DateOffset(years=10), end)
+    business = pd.bdate_range(HISTORY_START, end)
+    calendar = pd.date_range(HISTORY_START, end)
     market = rng.standard_normal(len(calendar)) / math.sqrt(252)
     stamp = _iso(now)
     assets = []
@@ -306,8 +352,8 @@ def simulate_dataset(out_dir: Path, universe: dict | None = None, now: datetime 
         entry["file"] = "history/" + file_name(asset["symbol"])
         _write_json(out_dir / entry["file"], hist)
         spark = prices[-1] * np.exp(np.cumsum(rng.standard_normal(78) * sigma / math.sqrt(252 * 78)))
-        entry.update(history_fetched_at=stamp, first_date=hist["dates"][0], last_date=hist["dates"][-1],
-                     points=len(dates), status="ok",
+        entry.update(history_fetched_at=stamp, history_start=HISTORY_START, first_date=hist["dates"][0],
+                     last_date=hist["dates"][-1], points=len(dates), status="ok", quality=[],
                      quote={"price": _sig(spark[-1]), "time": stamp, "session": hist["dates"][-1],
                             "prev_close": _sig(prices[-2]), "change": float(spark[-1] / prices[-2] - 1),
                             "market_open": asset["type"] == "crypto", "spark": [_sig(v, 6) for v in spark]})
@@ -404,3 +450,46 @@ def prices_from_yahoo(
         usd_per = usd_per_unit(fx, universe["fx_usd_per"])
         series = {s: convert_to_base(v, currencies[s], base, usd_per) for s, v in series.items()}
     return align(series)
+
+
+# --------------------------------------------------------------------------- #
+# Ticker requests (.github/workflows/request-ticker.yml)
+# --------------------------------------------------------------------------- #
+
+_TYPES = {"EQUITY": "stock", "ETF": "etf", "MUTUALFUND": "etf", "INDEX": "index",
+          "CURRENCY": "fx", "CRYPTOCURRENCY": "crypto"}
+
+
+def add_custom(out_dir: Path, symbol: str, provider=None, universe: dict | None = None,
+               now: datetime | None = None, issue: int | None = None) -> tuple[bool, str]:
+    """Validate a requested Yahoo ticker and add it to custom.json. Returns (added, message)."""
+    out_dir = Path(out_dir)
+    universe = universe or load_universe()
+    now = now or datetime.now(timezone.utc)
+    sym = (symbol or "").strip().upper()
+    if not SYMBOL_RE.match(sym):
+        return False, f"`{symbol[:30]}` does not look like a Yahoo Finance ticker (letters, digits and . - = ^ only)."
+    custom = load_custom(out_dir)
+    if sym in {a["symbol"] for a in universe["assets"] + custom}:
+        return False, f"`{sym}` is already available in the dashboard."
+    if len(custom) >= MAX_CUSTOM:
+        return False, f"The list of requested tickers is full ({MAX_CUSTOM})."
+    provider = provider or YahooProvider()
+    try:
+        frame, meta = _with_retries(lambda: provider.history(sym, "2y", "1d"))
+        payload = history_payload(sym, frame, meta, _iso(now))
+    except Exception as exc:
+        return False, f"Yahoo Finance has no daily prices for `{sym}` ({str(exc)[:120]})."
+    if len(payload["dates"]) < 120:
+        return False, f"`{sym}` has only {len(payload['dates'])} days of prices; at least 120 are needed."
+    currency = meta.get("currency") or "USD"
+    if currency not in ("USD", "GBp") and currency not in universe["fx_usd_per"]:
+        return False, f"`{sym}` is quoted in {currency}, which the dashboard cannot convert yet."
+    name = (meta.get("longName") or meta.get("shortName") or sym).strip()[:60]
+    entry = {"symbol": sym, "name": name, "category": "Requested", "currency": currency,
+             "type": _TYPES.get(str(meta.get("instrumentType") or "").upper(), "other"),
+             "added_at": _iso(now)}
+    if issue:
+        entry["issue"] = int(issue)
+    _write_json(out_dir / "custom.json", {"assets": custom + [entry]})
+    return True, f"Added `{sym}` ({name}, {currency}). It will appear in the search under \"Requested\" within a few minutes."

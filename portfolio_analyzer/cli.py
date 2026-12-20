@@ -13,7 +13,7 @@ import argparse
 import json
 import sys
 
-from . import analysis, data, market
+from . import analysis, backtest, data, market, portfolio, riskmodels, stress
 
 PCT = {"total_return", "cagr", "volatility", "max_drawdown", "var_historical", "cvar_historical",
        "var_gaussian", "var_cornish_fisher", "best_period", "worst_period", "hit_rate"}
@@ -50,6 +50,33 @@ def _table(report: dict) -> str:
     return "\n".join(lines)
 
 
+def _extras(args, prices, report: dict) -> None:
+    """The optional --backtest, --var-test and --stress sections."""
+    weights = report["weights"]
+    if args.backtest:
+        target = portfolio.normalize_weights(weights, list(prices.columns))
+        bt = backtest.walk_forward(prices.pct_change().iloc[1:], target, lookback=args.lookback, cost_bps=args.cost_bps,
+                                   rf=args.risk_free, max_weight=max(args.max_weight, 1 / len(target)))
+        print(f"\nOut-of-sample backtest {bt['start']} to {bt['end']} (lookback {args.lookback} days, "
+              f"Ledoit-Wolf covariance, {args.cost_bps:g} bp costs, monthly):")
+        for st in bt["strategies"].values():
+            print(f"  {st['name']:14s} CAGR {st['cagr']:7.2%}  vol {st['volatility']:6.2%}  Sharpe {st['sharpe']:5.2f}  "
+                  f"max DD {st['max_drawdown']:7.2%}  turnover {st['turnover']:6.0%}/yr")
+    if args.var_test:
+        rp, _ = portfolio.simulate(prices, weights, args.rebalance)
+        vt = riskmodels.var_backtest(rp.to_numpy(), args.var_level)
+        print(f"\nVaR {args.var_level:.0%} model backtest over {vt['days']} days:")
+        for m in vt["models"].values():
+            print(f"  {m['name']:11s} breaches {m['breaches']:4d} (expected {m['expected']:6.1f})  "
+                  f"Kupiec p {m['kupiec_p']:.3f}  Christoffersen p {m['christoffersen_p']:.3f}  zone {m['zone']}")
+    if args.stress:
+        series = {c: prices[c].dropna() for c in prices.columns}
+        print("\nHistorical stress scenarios (buy and hold):")
+        for sc in stress.stress_table(series, weights):
+            res = "n/a" if sc["portfolio"] is None else f"{sc['portfolio']:+.2%}" + ("*" if sc["coverage"] < 0.999 else "")
+            print(f"  {sc['name']:36s} {sc['start']} to {sc['end']}  {res}")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="portfolio-analyzer", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -68,6 +95,11 @@ def main(argv=None) -> int:
     parser.add_argument("--start", help="first date YYYY-MM-DD")
     parser.add_argument("--end", help="last date YYYY-MM-DD")
     parser.add_argument("--json", metavar="PATH", help="also write the full report as JSON")
+    parser.add_argument("--backtest", action="store_true", help="out-of-sample walk-forward backtest of the allocation rules")
+    parser.add_argument("--lookback", type=int, default=504, help="days of history the backtest rules see (default 504)")
+    parser.add_argument("--cost-bps", type=float, default=10, help="backtest trading cost per unit of turnover, in bp")
+    parser.add_argument("--var-test", action="store_true", help="backtest four VaR models (Kupiec and Christoffersen tests)")
+    parser.add_argument("--stress", action="store_true", help="historical stress scenarios (needs prices on those dates)")
     args = parser.parse_args(argv)
 
     if not args.csv and not args.tickers:
@@ -108,6 +140,12 @@ def main(argv=None) -> int:
     for name, o in report["optimal"].items():
         ws = ", ".join(f"{a} {w:.1%}" for a, w in o["weights"].items())
         print(f"  {name:13s} return {o['return']:.2%}  vol {o['volatility']:.2%}  Sharpe {o['sharpe']:.2f}  [{ws}]")
+
+    try:
+        _extras(args, prices, report)
+    except (ValueError, RuntimeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
