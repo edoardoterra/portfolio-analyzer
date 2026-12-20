@@ -195,9 +195,12 @@ def test_black_litterman_without_and_with_views():
 # ------------------------------------------------------------------ data pipeline
 
 def test_quality_flags():
-    payload = {"dates": ["2026-12-10", "2026-12-11", "2026-12-14"], "adjclose": [100.0, 160.0, 100.0]}
+    payload = {"dates": ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"], "adjclose": [100.0, 100.0, 160.0, 100.0]}
     flags = market.quality_flags(payload, "stock", NOW)
-    assert any("One-day move" in f for f in flags)
+    assert any("spike" in f for f in flags)
+    crash = {"dates": ["2026-12-10", "2026-12-11", "2026-12-14"], "adjclose": [100.0, 50.0, 49.0]}
+    assert market.quality_flags(crash, "stock", NOW) == []          # a real crash does not come back
+    assert "removed" in market.quality_flags({**crash, "dropped": 3}, "stock", NOW)[0]
     old = {"dates": ["2026-11-02", "2026-11-03"], "adjclose": [1.0, 1.01]}
     assert any("No new daily price" in f for f in market.quality_flags(old, "stock", NOW))
 
@@ -207,6 +210,14 @@ def test_update_fetches_history_since_2000_and_flags(tmp_path):
     m = market.update(tmp_path, fake, UNIVERSE, NOW, sleep=lambda s: None)
     assert ("AAA", "max", "1d") in fake.calls
     assert m["assets"][0]["history_start"] == market.HISTORY_START and "quality" in m["assets"][0]
+    assert m["assets"][0]["history_version"] == market.HISTORY_VERSION
+
+
+def test_negative_adjusted_prices_are_dropped():
+    frame = daily_frame(n=10)
+    frame.loc[frame.index[:3], "Adj Close"] = -1.0
+    payload = market.history_payload("X", frame, meta(), "2026-12-18T16:00:00Z")
+    assert payload["dropped"] == 3 and len(payload["dates"]) == 7 and min(payload["adjclose"]) > 0
 
 
 class RequestProvider:
