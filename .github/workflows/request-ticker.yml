@@ -1,0 +1,68 @@
+name: request a ticker
+
+# Someone opens an issue with the "Request a ticker" form. This workflow checks
+# the ticker on Yahoo Finance, adds it to custom.json on the `data` branch,
+# downloads its prices, answers on the issue and closes it.
+#
+# The issue text is untrusted: it is read by Python from the event file and is
+# never placed inside a shell command.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: market-data          # same group as the data update: one writer at a time
+  cancel-in-progress: false
+
+jobs:
+  add:
+    if: startsWith(github.event.issue.title, '[Ticker]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REMOTE: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the data branch
+        run: |
+          mkdir market-data && cd market-data
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q --depth=1 "$REMOTE" data
+          git reset -q --hard FETCH_HEAD
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -e ".[live]"
+
+      - name: Check and add the ticker
+        id: request
+        run: python scripts/request_ticker.py --out market-data --reply reply.md
+
+      - name: Download its prices and publish
+        if: steps.request.outputs.added == 'true'
+        run: |
+          python scripts/update_market_data.py --out market-data --no-factors
+          cd market-data
+          git add -A
+          git commit -q --amend -m "Market data $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q --force "$REMOTE" HEAD:data
+
+      - name: Answer and close the issue
+        if: always()
+        run: |
+          [ -s reply.md ] || echo "Something went wrong while checking this ticker. See the workflow log." > reply.md
+          gh issue comment "$ISSUE" --body-file reply.md
+          gh issue close "$ISSUE"
