@@ -164,6 +164,8 @@ Publishing a GitHub release builds the wheel and source archive and attaches the
 
 Educational project. Nothing here is investment advice.
 
+This is a personal project. The views, code, and opinions expressed here are my own and do not represent those of my current or past employers.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Chart.js, chartjs-plugin-zoom and Hammer.js are bundled under their MIT licenses; IBM Plex Sans and Newsreader under the SIL Open Font License.
