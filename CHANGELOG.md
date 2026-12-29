@@ -20,6 +20,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 
 ### Fixed
 - The chart of the weights along the efficient frontier was hidden by a style rule since 2.1.0.
+- The stress tests open on the worst crisis in which every asset already had prices. Before, a crisis lived through by one asset out of four could come first.
 - The projection now ends on the last day of the horizon instead of a few days before.
 
 ### Package

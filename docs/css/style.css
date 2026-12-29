@@ -420,6 +420,7 @@ body.has-expanded { overflow: hidden; }
   .split, .split.wide-left { grid-template-columns: minmax(0, 1fr); }
   .split > .block + .block { border-top: 1px solid var(--rule); }
 }
+@media (min-width: 561px) and (max-height: 760px) { .plot.tall { height: 21rem; } }
 /* A laptop window or a side panel: the settings go under the timeline, everything is a little
    smaller, and the first screen still holds the mix, the chart and the timeline. */
 @media (min-width: 901px) and (max-width: 1180px), (min-width: 901px) and (max-height: 820px) {

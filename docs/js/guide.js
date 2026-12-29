@@ -95,7 +95,7 @@
         { text: T("Sudden steps mean that the rule changed its mind and traded a lot: that is where costs come from. Compare it with Risk parity, which moves slowly."), at: { x: (c.spec.dates.length - 1) * 0.7, y: 0.5 } }];
     },
     "chart-stress"(c, res) {
-      const p = mark(c, "p").values, k = best(p, (v) => (v === null ? -Infinity : -v)), q = c.spec.selected;
+      const p = mark(c, "p").values, k = c.spec.worst, q = c.spec.selected;
       return [{ text: "Each row is a crisis of the past: what your mix would have lost by holding it from the first day to the last. The worst was {name}, {v}.", nodes: { name: b(c.spec.rows[k].label), v: b(signed(p[k])) }, at: { row: k, mark: "p" }, row: k },
         mark(c, "b") && mark(c, "b").values[k] !== null && { text: "The grey bar is {bench} in the same days: {v}.", nodes: { bench: res.benchmarkName, v: b(signed(mark(c, "b").values[k])) }, at: { row: k, mark: "b" }, row: k },
         { text: T("Click a row to follow that crisis day by day in the chart below."), at: { row: q, mark: "p" }, row: q }];

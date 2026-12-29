@@ -543,7 +543,7 @@ def test_a_crisis_can_be_relived_and_changed(page, server):
 def test_goal_and_monthly_deposits(page, server):
     open_dashboard(page, server, MIX + "&t=projection")
     page.wait_for_timeout(2200)
-    chance = "Number(document.querySelector('#mc-say').innerText.match(/In ([\\d.]+)%/)[1])"
+    chance = "Number(document.querySelector('#mc-say').innerText.match(/in ([\\d.]+)% of/)[1])"
     before = page.evaluate(chance)
     page.locator("#chart-mc").scroll_into_view_if_needed()
     box = page.locator("#chart-mc").bounding_box()
