@@ -17,6 +17,7 @@ RNG = np.random.default_rng(42)
 
 # ------------------------------------------------------------------ covariance
 
+
 def test_ledoit_wolf_is_a_valid_shrunk_covariance():
     x = RNG.multivariate_normal([0, 0, 0], [[1, .8, .2], [.8, 1, .3], [.2, .3, 2]], size=60) * 0.01
     cov, delta = covariance.ledoit_wolf(x)
@@ -43,6 +44,7 @@ def test_estimator_names():
 
 # -------------------------------------------------------------------- backtest
 
+
 def test_fixed_weights_without_costs_match_the_simulation():
     prices = data.load_prices(SAMPLE)
     r = prices.pct_change().iloc[1:]
@@ -50,7 +52,7 @@ def test_fixed_weights_without_costs_match_the_simulation():
     res = backtest.walk_forward(r, normalize_weights(w, list(prices.columns)), lookback=252, cost_bps=0,
                                 strategies=("your_weights",))
     first = 252
-    sim, _ = simulate(prices.iloc[first:], w, "monthly")   # same start, same rebalancing dates
+    sim, _ = simulate(prices.iloc[first:], w, "monthly")  # same start, same rebalancing dates
     assert np.allclose(res["strategies"]["your_weights"]["returns"].to_numpy(), sim.to_numpy(), atol=1e-14)
 
 
@@ -66,6 +68,7 @@ def test_costs_reduce_returns_and_lookback_is_checked():
 
 
 # ------------------------------------------------------------------ risk models
+
 
 def garch_path(n=4000, alpha=0.07, beta=0.9, v=1e-4, seed=1):
     rng = np.random.default_rng(seed)
@@ -118,6 +121,7 @@ def test_dynamic_models_beat_static_ones_on_garch_data():
 
 # ----------------------------------------------------------------------- stress
 
+
 def test_stress_scenario_partial_coverage():
     idx = pd.bdate_range("2019-01-01", "2021-01-01")
     a = pd.Series(np.linspace(100, 50, len(idx)), index=idx)
@@ -129,6 +133,7 @@ def test_stress_scenario_partial_coverage():
 
 
 # ---------------------------------------------------------------------- factors
+
 
 FRENCH = """This file was created using the 202511 CRSP database.
 
@@ -158,6 +163,7 @@ def test_update_factors_keeps_old_file_on_failure(tmp_path):
     assert all(v.startswith("error") for v in status.values())
 
     files = {"five": FRENCH, "momentum": "x\n\n,Mom\n19630701, 0.1\n19630702, 0.2\n"}
+
     def fake(name):
         return files["momentum" if "Mom" in name else "five"]
     status = factors.update_factors(tmp_path, "2026-12-20T10:00:00Z", download=fake)
@@ -181,6 +187,7 @@ def test_regression_recovers_betas():
 
 # --------------------------------------------------------------- Black-Litterman
 
+
 def test_black_litterman_without_and_with_views():
     cov = np.array([[0.04, 0.01], [0.01, 0.02]])
     w = np.array([0.6, 0.4])
@@ -189,17 +196,17 @@ def test_black_litterman_without_and_with_views():
     p, q, c = blacklitterman.view_matrices([{"type": "absolute", "asset": "A", "value": 0.12, "confidence": 1.0}],
                                            ["A", "B"], rf_annual=0.02)
     sure = blacklitterman.posterior(cov, w, p, q, c)
-    assert sure["posterior"][0] == pytest.approx(0.10, abs=1e-3)   # a near-certain view wins
-
+    assert sure["posterior"][0] == pytest.approx(0.10, abs=1e-3)  # a near-certain view wins
 
 # ------------------------------------------------------------------ data pipeline
+
 
 def test_quality_flags():
     payload = {"dates": ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"], "adjclose": [100.0, 100.0, 160.0, 100.0]}
     flags = market.quality_flags(payload, "stock", NOW)
     assert any("spike" in f for f in flags)
     crash = {"dates": ["2026-12-10", "2026-12-11", "2026-12-14"], "adjclose": [100.0, 50.0, 49.0]}
-    assert market.quality_flags(crash, "stock", NOW) == []          # a real crash does not come back
+    assert market.quality_flags(crash, "stock", NOW) == []  # a real crash does not come back
     assert "removed" in market.quality_flags({**crash, "dropped": 3}, "stock", NOW)[0]
     old = {"dates": ["2026-11-02", "2026-11-03"], "adjclose": [1.0, 1.01]}
     assert any("No new daily price" in f for f in market.quality_flags(old, "stock", NOW))
@@ -233,9 +240,9 @@ def test_add_custom_validates_and_saves(tmp_path):
     assert ok and "ASML.AS" in msg
     saved = market.load_custom(tmp_path)
     assert saved[0]["symbol"] == "ASML.AS" and saved[0]["category"] == "Requested" and saved[0]["issue"] == 7
-    assert not market.add_custom(tmp_path, "ASML.AS", RequestProvider(), UNIVERSE, NOW)[0]       # duplicate
-    assert not market.add_custom(tmp_path, "rm -rf /", RequestProvider(), UNIVERSE, NOW)[0]       # not a ticker
-    assert not market.add_custom(tmp_path, "NEW", RequestProvider(rows=50), UNIVERSE, NOW)[0]     # too short
+    assert not market.add_custom(tmp_path, "ASML.AS", RequestProvider(), UNIVERSE, NOW)[0]  # duplicate
+    assert not market.add_custom(tmp_path, "rm -rf /", RequestProvider(), UNIVERSE, NOW)[0]  # not a ticker
+    assert not market.add_custom(tmp_path, "NEW", RequestProvider(rows=50), UNIVERSE, NOW)[0]  # too short
     assert not market.add_custom(tmp_path, "BRL", RequestProvider(currency="BRL"), UNIVERSE, NOW)[0]
     merged = market.merge_universe(UNIVERSE, saved)
     assert merged["assets"][-1]["symbol"] == "ASML.AS"
@@ -257,3 +264,15 @@ def test_cli_extras(capsys):
     assert cli.main([str(SAMPLE), "--backtest", "--lookback", "252", "--var-test", "--stress"]) == 0
     out = capsys.readouterr().out
     assert "Out-of-sample backtest" in out and "Kupiec" in out and "Covid-19 crash" in out
+
+
+def test_bootstrap_cannot_rank_equal_rules_and_finds_a_real_gap():
+    rng = np.random.default_rng(12)
+    base = rng.normal(0.0004, 0.01, 2500)
+    boot = backtest.sharpe_bootstrap({"your_weights": base, "same_skill": base[::-1] * 1.0,
+                                      "better": base + 0.0015}, 0.0, 252.0)
+    assert boot["your_weights"]["sharpe_diff_low"] == boot["your_weights"]["sharpe_diff_high"] == 0
+    assert boot["same_skill"]["sharpe_diff_low"] < 0 < boot["same_skill"]["sharpe_diff_high"]
+    assert boot["better"]["sharpe_diff_low"] > 1
+    point = base.mean() / base.std(ddof=1) * math.sqrt(252)
+    assert boot["your_weights"]["sharpe_low"] < point < boot["your_weights"]["sharpe_high"]

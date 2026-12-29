@@ -1,1244 +1,567 @@
 /*
- * Portfolio Analyzer - application: state, controls, live data, rendering.
- *   engine.js  calculations (mirrors the Python package)
- *   live.js    market data from the `data` branch
- *   charts.js  Chart.js setup, plugins and chart builders
- *   info.js    text of the info points
- * Text from data (asset names, file headers) is always inserted with textContent.
+ * Portfolio Analyzer - application shell: state, controls, live data and the first screen.
+ *   engine.js, models.js  calculations (the Python package, function by function)
+ *   live.js               market data from the `data` branch
+ *   kit.js                interactive charts
+ *   sections.js           the tabs below the first screen
+ *   i18n.js, lang/        languages
+ *
+ * One idea holds the page together: the period on the timeline is the period of
+ * every number. Zooming a chart, dragging the timeline or clicking a crisis all do
+ * the same thing, they change that period.
  */
 (function () {
   "use strict";
+  const E = window.PAEngine, M = window.PAModels, L = window.PALive, F = window.PAF, Kit = window.PAKit, I = window.PAI18n, S = window.PASections, CFG = window.PA_CONFIG;
+  const { $, el, icon, pct, num, money, date } = F, T = I.T;
+  const TABS = ["overview", "risk", "optimize", "backtest", "stress", "factors", "projection", "holdings", "details"];
+  const PERIODS = { "1Y": 1, "3Y": 3, "5Y": 5, "10Y": 10, "20Y": 20, MAX: 0 };
+  const MIN_DAYS = 20;
 
-  var E = window.PAEngine, M = window.PAModels, S = window.PASections, INFO = window.PA_INFO, L = window.PALive, C = window.PACharts, CFG = window.PA_CONFIG;
-
-  // ------------------------------------------------------------------ state
-  var state = {
-    mode: "loading",            // live | file | sample
-    symbols: [], weights: {},   // portfolio (live mode)
-    base: "USD",                // base currency, null = local currencies
-    benchmark: "",
-    period: "5Y", start: null, end: null,
-    rebalance: "monthly", rf: 0.02, level: 0.95, window: 126, cap: 1, logScale: false,
-    mc: { amount: 10000, years: 5, block: 20 },
-    tab: "overview",
-    estimator: "ledoit_wolf",   // covariance used by the optimizers
-    compare: null,              // pinned portfolio {symbol: weight %}
-    fileName: ""
+  const state = {
+    mode: "loading", // live | file | sample
+    symbols: [], weights: {}, base: "USD", benchmark: "",
+    period: "10Y", start: null, end: null,
+    rebalance: "monthly", rf: 0.02, level: 0.95, window: 126, cap: 1, estimator: "ledoit_wolf",
+    view: "growth", log: false, tab: "overview", roll: "vol", pair: null, compare: null,
+    mc: { amount: 10000, years: 10, block: 20, ret: null, seed: 11 }, fileName: ""
   };
-  var dataset = null;          // {data, benchmarkPrices, benchmark, currencies, base}
-  var cache = { key: "", frontier: null, cloud: null };
-  var last = null;
-  var datasetVersion = 0;
-  var lastCheck = 0;
+  let dataset = null, last = null, version = 0, renderVersion = 0, lastCheck = 0, timeline, stage;
+  const rendered = {}, periodHistory = [], frontierCache = { key: "" };
 
-  // ------------------------------------------------------------------ utils
-  function $(id) { return document.getElementById(id); }
-  function el(tag, attrs, children) {
-    var n = document.createElement(tag);
-    Object.keys(attrs || {}).forEach(function (k) {
-      var v = attrs[k];
-      if (v === null || v === undefined || v === false) return;
-      if (k === "text") n.textContent = v;
-      else if (k === "class") n.className = v;
-      else if (k === "style") n.setAttribute("style", v);
-      else n.setAttribute(k, v);
-    });
-    (children || []).forEach(function (c) { if (c) n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
-    return n;
-  }
-  var pct = C.pct, num = C.num, fmtDate = C.fmtDate, css = C.css, seriesColor = C.seriesColor, rgba = C.rgba;
-  var MINUS = "\u2212";
-  function money(v, cur) {
-    if (v === null || v === undefined || isNaN(v)) return "–";
-    var digits = Math.abs(v) >= 1000 ? 0 : Math.abs(v) >= 1 ? 2 : 4;
-    var s = v.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace(/^-/, MINUS);
-    return cur ? s + " " + cur : s;
-  }
-  function compact(v) {
-    var a = Math.abs(v);
-    if (a >= 1e6) return (v / 1e6).toFixed(1).replace(/^-/, MINUS) + "M";
-    if (a >= 1e3) return (v / 1e3).toFixed(a >= 1e4 ? 0 : 1).replace(/^-/, MINUS) + "k";
-    return v.toFixed(0).replace(/^-/, MINUS);
-  }
-  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  function hexToRgb(h) { h = h.replace("#", ""); return [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); }); }
-  function mix(a, b, t) {
-    var x = hexToRgb(a), y = hexToRgb(b);
-    return "rgb(" + x.map(function (v, i) { return Math.round(v + (y[i] - v) * t); }).join(",") + ")";
-  }
-  function textOn(rgb) {
-    var c = rgb.match(/\d+/g).map(Number).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.33 ? "#191919" : "#ffffff";
-  }
-  function divergingColor(v, scale) {
-    var t = Math.max(-1, Math.min(1, v / scale));
-    return t < 0 ? mix(css("--div-mid"), css("--div-neg"), -t) : mix(css("--div-mid"), css("--div-pos"), t);
-  }
-  function debounce(fn, ms) { var t; return function () { clearTimeout(t); t = setTimeout(fn, ms); }; }
-  function toast(msg) {
-    var t = $("toast"); t.textContent = msg; t.hidden = false; t.classList.remove("show"); void t.offsetWidth; t.classList.add("show");
-    clearTimeout(toast.timer); toast.timer = setTimeout(function () { t.hidden = true; }, 2800);
-  }
-  function download(name, text, type) {
-    var url = URL.createObjectURL(new Blob([text], { type: type }));
-    var a = el("a", { href: url, download: name });
-    document.body.appendChild(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 0);
-  }
-  function storage(key, value) {
-    try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch (e) { return null; }
-    return null;
-  }
-  function timeHM(iso) {
-    var d = new Date(iso);
-    return isNaN(d) ? "–" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-  function ago(iso) {
-    var m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-    if (!isFinite(m)) return "";
-    if (m < 1) return "just now";
-    if (m < 60) return m + " min ago";
-    var h = Math.round(m / 60);
-    return h < 48 ? h + " h ago" : Math.round(h / 24) + " days ago";
-  }
-  function animateValue(node, to, fmt) {
-    var from = node._v; node._v = to;
-    if (C.reduced || from === undefined || from === null || to === null || to === undefined || !isFinite(from) || !isFinite(to)) {
-      node.textContent = fmt(to); return;
-    }
-    var t0 = performance.now(), d = 550;
-    (function step(now) {
-      var t = Math.min(1, (now - t0) / d), e = 1 - Math.pow(1 - t, 3);
-      node.textContent = fmt(from + (to - from) * e);
-      if (t < 1 && node._v === to) requestAnimationFrame(step);
-    })(t0);
-  }
-
-  // ------------------------------------------------------------------ theme
-  function applyTheme(theme) {
-    document.documentElement.setAttribute("data-theme", theme);
-    var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme === "dark" ? "#0b0b0b" : "#f9f9f9");
-  }
-  var media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-  applyTheme(storage("pa-theme") || (media && media.matches ? "dark" : "light"));
-  function redrawAll() { C.destroyAll(); if (last) render(last, { reveal: false }); renderQuotes(); renderTape(); }
-  if (media && media.addEventListener) media.addEventListener("change", function (e) {
-    if (!storage("pa-theme")) { applyTheme(e.matches ? "dark" : "light"); redrawAll(); }
-  });
-  $("theme-toggle").addEventListener("click", function () {
-    var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    document.documentElement.classList.add("theme-fade");
-    applyTheme(next); storage("pa-theme", next); redrawAll();
-    setTimeout(function () { document.documentElement.classList.remove("theme-fade"); }, 400);
-  });
-
-  // ------------------------------------------------------------ info points
-  var popover = $("popover"), openButton = null;
+  // ---------------------------------------------------------- info points
+  const info = (key) => Object.assign({}, window.PA_INFO[key], I.info()[key] || {});
+  const popover = $("popover"); let openButton = null;
   function infoButton(key) {
-    var item = INFO[key];
-    var b = el("button", { type: "button", class: "info", text: "i", "aria-label": "About " + (item ? item.title : key), "aria-expanded": "false" });
-    b.addEventListener("click", function (ev) { ev.stopPropagation(); if (openButton === b) closePopover(); else openPopover(b, key); });
+    const b = el("button", { type: "button", class: "info", text: "i", "aria-label": T("About: {title}", { title: info(key).title || key }), "aria-expanded": "false" });
+    b.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); if (openButton === b) closePopover(); else openPopover(b, key); });
     return b;
   }
   function openPopover(button, key) {
-    var item = INFO[key];
-    if (!item) return;
-    if (openButton) openButton.setAttribute("aria-expanded", "false");
-    popover.textContent = "";
-    popover.appendChild(el("h3", { text: item.title }));
-    popover.appendChild(el("p", { text: item.what }));
-    popover.appendChild(el("span", { class: "label", text: "Formula" }));
-    popover.appendChild(el("p", { class: "formula", text: item.formula }));
-    popover.appendChild(el("span", { class: "label", text: "How to read it" }));
-    popover.appendChild(el("p", { text: item.read }));
-    popover.setAttribute("aria-label", item.title);
-    popover.hidden = false;
-    var r = button.getBoundingClientRect(), w = popover.offsetWidth, h = popover.offsetHeight;
-    var left = Math.min(Math.max(12, r.left + window.scrollX - 12), window.scrollX + document.documentElement.clientWidth - w - 12);
-    var top = r.bottom + window.scrollY + 8;
-    if (r.bottom + h + 16 > window.innerHeight && r.top - h - 8 > 0) top = r.top + window.scrollY - h - 8;
-    popover.style.left = left + "px"; popover.style.top = top + "px";
-    button.setAttribute("aria-expanded", "true");
-    openButton = button;
+    const item = info(key); closePopover(); popover.textContent = "";
+    popover.append(el("h3", { text: item.title }), el("p", { text: item.what }), el("p", { class: "formula", text: item.formula }), el("p", { text: item.read }));
+    popover.setAttribute("aria-label", item.title); popover.hidden = false;
+    const r = button.getBoundingClientRect(), w = popover.offsetWidth, h = popover.offsetHeight, vw = document.documentElement.clientWidth;
+    popover.style.left = Math.min(Math.max(12, r.left - 12), vw - w - 12) + scrollX + "px";
+    popover.style.top = (r.bottom + h + 16 > innerHeight && r.top - h - 8 > 0 ? r.top - h - 8 : r.bottom + 8) + scrollY + "px";
+    button.setAttribute("aria-expanded", "true"); openButton = button;
   }
   function closePopover() { popover.hidden = true; if (openButton) openButton.setAttribute("aria-expanded", "false"); openButton = null; }
-  document.addEventListener("click", function (e) { if (openButton && !popover.contains(e.target)) closePopover(); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && openButton) { var b = openButton; closePopover(); b.focus(); } });
-  window.addEventListener("resize", closePopover);
-  function fillInfoSlots(root) {
-    (root || document).querySelectorAll(".info-slot[data-info]").forEach(function (slot) {
-      if (!slot.firstChild) slot.appendChild(infoButton(slot.getAttribute("data-info")));
-    });
-  }
+  document.addEventListener("click", (e) => {
+    if (openButton && !popover.contains(e.target)) closePopover();
+    const menu = $("data-menu"); if (menu.open && (!menu.contains(e.target) || e.target.closest(".menu-item"))) menu.open = false;
+  });
+  function fillInfo(root) { for (const s of (root || document).querySelectorAll(".info-slot[data-info]")) { s.textContent = ""; s.append(infoButton(s.dataset.info)); } }
 
-  // -------------------------------------------------------------- URL state
+  function toast(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3200); }
+  function showError(err) { $("data-error").textContent = err ? T(err.message || String(err)) : ""; $("data-error").hidden = !err; }
+
+  // ----------------------------------------------------------------- link
   function readHash() {
-    var h = new URLSearchParams(location.hash.replace(/^#/, "")), out = {};
-    if (h.get("p")) {
-      out.symbols = []; out.weights = {};
-      h.get("p").split(",").forEach(function (part) {
-        var i = part.lastIndexOf(":"), s = (i > 0 ? part.slice(0, i) : part).trim(), v = i > 0 ? Number(part.slice(i + 1)) : NaN;
-        if (s && out.symbols.indexOf(s) === -1 && out.symbols.length < CFG.maxAssets) { out.symbols.push(s); out.weights[s] = isFinite(v) && v >= 0 ? v : 10; }
-      });
-    }
+    const h = new URLSearchParams(location.hash.slice(1)), out = {};
+    const mix = (text) => { const w = {}; for (const part of text.split(",").slice(0, CFG.maxAssets)) { const i = part.lastIndexOf(":"), v = i > 0 ? Number(part.slice(i + 1)) : NaN, s = (i > 0 ? part.slice(0, i) : part).trim(); if (s) w[s] = Number.isFinite(v) && v >= 0 ? v : 10; } return w; };
+    if (h.get("p")) out.weights = mix(h.get("p"));
+    if (h.get("cmp")) out.compare = mix(h.get("cmp"));
     if (h.has("b")) out.benchmark = h.get("b");
     if (h.has("c")) out.base = h.get("c") === "local" ? null : h.get("c");
-    if (h.has("r")) out.period = h.get("r");
-    if (h.has("rb")) out.rebalance = h.get("rb");
-    if (h.has("rf")) out.rf = Number(h.get("rf")) / 100;
-    if (h.has("v")) out.level = Number(h.get("v")) / 100;
-    if (h.has("w")) out.window = Number(h.get("w"));
-    if (h.has("cap")) out.cap = Number(h.get("cap")) / 100;
-    if (h.has("t") && TABS.indexOf(h.get("t")) > -1) out.tab = h.get("t");
+    if (h.get("r") in PERIODS) out.period = h.get("r");
+    if (/^\d{4}-\d\d-\d\d_\d{4}-\d\d-\d\d$/.test(h.get("r") || "")) { out.period = "custom";[out.start, out.end] = h.get("r").split("_"); }
+    if (["daily", "monthly", "quarterly", "none"].includes(h.get("rb"))) out.rebalance = h.get("rb");
+    const n = (k, lo, hi, f) => { const v = Number(h.get(k)); if (h.has(k) && Number.isFinite(v)) out[f] = Math.min(hi, Math.max(lo, v)); };
+    n("rf", -5, 20, "rf"); if (out.rf !== undefined) out.rf /= 100;
+    n("cap", 1, 100, "cap"); if (out.cap !== undefined) out.cap /= 100;
+    if (["90", "95", "99"].includes(h.get("v"))) out.level = Number(h.get("v")) / 100;
+    if (["63", "126", "252"].includes(h.get("w"))) out.window = Number(h.get("w"));
+    if (TABS.includes(h.get("t"))) out.tab = h.get("t");
+    if (["growth", "drawdown", "relative"].includes(h.get("s"))) out.view = h.get("s");
     if (h.has("cov")) out.estimator = h.get("cov") === "sample" ? "sample" : "ledoit_wolf";
-    if (h.get("cmp")) {
-      out.compare = {};
-      h.get("cmp").split(",").slice(0, CFG.maxAssets).forEach(function (part) {
-        var i = part.lastIndexOf(":"), v = Number(part.slice(i + 1));
-        if (i > 0 && isFinite(v) && v >= 0) out.compare[part.slice(0, i).trim()] = v;
-      });
-    }
+    if (h.get("l") in I.LANGS) out.lang = h.get("l");
     return out;
   }
   function writeHash() {
     if (state.mode !== "live") return;
-    var p = state.symbols.map(function (s) { return s + ":" + (Math.round(state.weights[s] * 10) / 10); }).join(",");
-    var q = "p=" + p + "&b=" + (state.benchmark || "") + "&c=" + (state.base || "local") + "&r=" + state.period +
-      "&rb=" + state.rebalance + "&rf=" + Math.round(state.rf * 10000) / 100 + "&v=" + Math.round(state.level * 100) +
-      "&w=" + state.window + "&cap=" + Math.round(state.cap * 100) + "&cov=" + (state.estimator === "sample" ? "sample" : "lw") +
-      "&t=" + state.tab;
-    if (state.compare) q += "&cmp=" + Object.keys(state.compare).map(function (k) { return k + ":" + Math.round(state.compare[k] * 10) / 10; }).join(",");
+    const r1 = (v) => Math.round(v * 10) / 10, mix = (w) => Object.keys(w).map((s) => s + ":" + r1(w[s])).join(",");
+    const w = {}; for (const s of state.symbols) w[s] = state.weights[s];
+    let q = `p=${mix(w)}&b=${state.benchmark}&c=${state.base || "local"}&r=${state.period === "custom" ? state.start + "_" + state.end : state.period}&rb=${state.rebalance}&rf=${Math.round(state.rf * 1e4) / 100}` +
+      `&v=${Math.round(state.level * 100)}&w=${state.window}&cap=${Math.round(state.cap * 100)}&cov=${state.estimator === "sample" ? "sample" : "lw"}&s=${state.view}&t=${state.tab}`;
+    if (state.compare) q += "&cmp=" + mix(state.compare);
     if (location.hash.slice(1) !== q) history.replaceState(null, "", "#" + q);
   }
 
-  // ---------------------------------------------------------------- startup
+  // -------------------------------------------------------------- startup
   function start() {
-    C.setup();
-    window.PAApp = { last: function () { return last; } };
-    S.bind(api());
-    C.onZoom(function (range) { $("reset-zoom").hidden = !range; });
-    fillInfoSlots();
-    renderMethodology();
-    $("repo-link").href = CFG.repoUrl;
-    renderStatus();
-    var hs = readHash();
-    L.loadManifest().then(function (m) { startLive(m, hs); }).catch(function (err) {
-      if (window.console) console.warn("Live data unavailable:", err);
-      startSample("Live data is not available right now, so this page shows simulated sample prices.");
+    const hs = readHash();
+    applyTheme(F.store.get("pa-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+    I.set(hs.lang || I.preferred(F.store.get("pa-lang"))).then(() => {
+      stage = new Kit.Plot($("chart-growth"), { time: true, legend: $("legend-growth") });
+      timeline = new Kit.Timeline($("timeline"), { onInput: (r) => setRange(r, true), onChange: () => settle(), onEvent: (ev) => showDates(ev.start, ev.end) });
+      S.init(A); buildTools(); translated(); bindControls();
+      window.PAApp = { last: () => last, state, stage }; // for tests and the curious
+      stage.loading(true);
+      L.loadManifest().then((m) => startLive(m, hs)).catch((err) => {
+        console.warn("Live data unavailable:", err);
+        startSample("Live prices are not available right now, so this page shows simulated ones.");
+      });
     });
   }
-
-  function universe() {
-    var m = L.manifest();
-    return m ? m.assets.filter(function (a) { return a.status !== "error" && a.points; }) : [];
-  }
+  const universe = () => (L.manifest() ? L.manifest().assets.filter((a) => a.status !== "error" && a.points) : []);
 
   function startLive(m, hs) {
-    state.mode = "live";
-    lastCheck = Date.now();
-    var ok = {}; universe().forEach(function (a) { ok[a.symbol] = true; });
-    var syms = (hs.symbols || []).filter(function (s) { return ok[s]; });
-    if (!syms.length) {
-      syms = Object.keys(m.default_portfolio).filter(function (s) { return ok[s]; });
-      hs.weights = m.default_portfolio;
-    }
-    state.symbols = syms;
-    state.weights = {}; syms.forEach(function (s) { state.weights[s] = hs.weights && hs.weights[s] !== undefined ? hs.weights[s] : 100 / syms.length; });
-    state.benchmark = hs.benchmark !== undefined ? (ok[hs.benchmark] ? hs.benchmark : "") : (ok[m.default_benchmark] ? m.default_benchmark : "");
-    if (hs.base !== undefined) state.base = hs.base;
-    ["period", "rebalance", "rf", "level", "window", "cap", "tab", "estimator"].forEach(function (k) { if (hs[k] !== undefined && hs[k] === hs[k]) state[k] = hs[k]; });
-    if (hs.compare) {
-      var cmp = {}; Object.keys(hs.compare).forEach(function (s) { if (ok[s]) cmp[s] = hs.compare[s]; });
-      state.compare = Object.keys(cmp).length ? cmp : null;
-    }
-    syncControls(); showTab(state.tab, true);
-    document.body.classList.remove("mode-file", "mode-sample"); document.body.classList.add("mode-live");
-    if (m.simulated) $("dev-banner").hidden = false;
-    renderStatus(); renderTape(); buildSearch(); buildBenchmark(); buildWeights();
-    loadDataset({ reveal: true });
-    setInterval(checkUpdate, CFG.pollMinutes * 60000);
-    setInterval(renderStatus, 60000);
-    document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "visible" && Date.now() - lastCheck > 60000) checkUpdate();
-    });
+    state.mode = "live"; lastCheck = Date.now();
+    const ok = new Set(universe().map((a) => a.symbol)), keep = (w) => Object.fromEntries(Object.entries(w || {}).filter(([s]) => ok.has(s)));
+    let w = keep(hs.weights); if (!Object.keys(w).length) w = keep(m.default_portfolio);
+    state.weights = w; state.symbols = Object.keys(w);
+    state.benchmark = hs.benchmark !== undefined ? (ok.has(hs.benchmark) ? hs.benchmark : "") : ok.has(m.default_benchmark) ? m.default_benchmark : "";
+    for (const k of ["base", "period", "start", "end", "rebalance", "rf", "level", "window", "cap", "tab", "estimator", "view"]) if (hs[k] !== undefined) state[k] = hs[k];
+    const cmp = keep(hs.compare); state.compare = Object.keys(cmp).length ? cmp : null;
+    document.body.className = "mode-live"; $("dev-banner").hidden = !m.simulated;
+    syncControls(); showTab(state.tab, true); renderStatus(); renderMarkets(); buildBenchmark(); buildWeights();
+    loadDataset("reveal");
+    setInterval(checkUpdate, CFG.pollMinutes * 60000); setInterval(renderStatus, 60000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - lastCheck > 60000) checkUpdate(); });
+  }
+  let noticeKey = "";
+  function startSample(message) { noticeKey = message; $("notice").textContent = T(message); $("notice").hidden = false; useFileData(E.parseCSV(window.PA_SAMPLE_CSV), "", "sample"); }
+  function useFileData(parsed, name, mode) {
+    state.mode = mode; state.fileName = name; state.symbols = parsed.assets.slice(); state.weights = {}; for (const a of parsed.assets) state.weights[a] = 100 / parsed.assets.length;
+    state.benchmark = ""; state.compare = null; state.pair = null; state.period = "MAX"; periodHistory.length = 0;
+    dataset = { data: parsed, benchmarkPrices: null, benchmark: null, currencies: {}, base: null }; version++;
+    document.body.className = "mode-" + mode; $("markets").hidden = true;
+    syncControls(); showTab(state.tab, true); renderStatus(); buildBenchmark(); buildWeights(); compute("reveal");
   }
 
-  function startSample(message) {
-    state.mode = "sample";
-    $("notice").textContent = message; $("notice").hidden = !message;
-    useFileData(E.parseCSV(window.PA_SAMPLE_CSV), "Sample data (simulated prices)");
-  }
-
-  function useFileData(parsed, label) {
-    state.fileName = label;
-    state.symbols = parsed.assets.slice();
-    state.weights = {}; parsed.assets.forEach(function (a) { state.weights[a] = 100 / parsed.assets.length; });
-    state.benchmark = ""; state.compare = null;
-    state.period = "MAX";
-    dataset = { data: parsed, benchmarkPrices: null, benchmark: null, currencies: {}, base: null };
-    document.body.classList.remove("mode-live"); document.body.classList.add(state.mode === "file" ? "mode-file" : "mode-sample");
-    if (state.mode === "file") document.body.classList.remove("mode-sample");
-    syncControls(); showTab(state.tab, true); renderStatus(); renderQuotes(); renderTape(); buildBenchmark(); buildWeights();
-    cache.key = ""; datasetVersion++;
-    compute({ reveal: true });
-  }
-
-  function syncControls() {
-    $("rebalance").value = state.rebalance; $("rf").value = Math.round(state.rf * 10000) / 100;
-    $("var-level").value = String(state.level); $("window").value = String(state.window);
-    $("max-weight").value = Math.round(state.cap * 100); $("base-currency").value = state.base || "local";
-    $("estimator").value = state.estimator;
-    markPeriod();
-  }
-
-  // --------------------------------------------------------- live dataset
-  function setBusy(on) { $("main").classList.toggle("busy", !!on); }
-
-  function loadDataset(opts) {
-    opts = opts || {};
-    var v = ++datasetVersion;
-    setBusy(true);
-    var extra = state.compare ? Object.keys(state.compare).filter(function (s) { return state.symbols.indexOf(s) === -1; }) : [];
-    return L.buildDataset(state.symbols, { base: state.base, benchmark: state.benchmark || null, extra: extra }).then(function (ds) {
-      if (v !== datasetVersion) return;
+  function loadDataset(how) {
+    const v = ++version; $("stage").classList.add("busy");
+    const extra = state.compare ? Object.keys(state.compare).filter((s) => !state.symbols.includes(s)) : [];
+    return L.buildDataset(state.symbols, { base: state.base, benchmark: state.benchmark || null, extra }).then((ds) => {
+      if (v !== version) return;
       if (ds.data.dates.length < 3) throw new Error("These assets have no dates in common.");
-      dataset = ds; cache.key = "";
-      $("data-error").hidden = true;
-      compute({ reveal: opts.reveal });
-      renderQuotes();
-    }).catch(function (err) {
-      if (v !== datasetVersion) return;
-      $("data-error").textContent = err.message; $("data-error").hidden = false;
-    }).then(function () { if (v === datasetVersion) setBusy(false); });
+      dataset = ds; showError(null); buildQuotes(); compute(how);
+    }).catch((err) => { if (v === version) showError(err); }).then(() => { if (v === version) $("stage").classList.remove("busy"); });
   }
-
   function checkUpdate() {
     if (state.mode !== "live") return;
-    lastCheck = Date.now();
-    var prev = (L.manifest() || {}).updated_at;
-    L.loadManifest().then(function (m) {
-      renderStatus(); renderTape();
-      if (m.updated_at !== prev) {
-        renderQuotes(true);
-        loadDataset({ reveal: false }).then(function () { toast("Prices updated at " + timeHM(m.updated_at)); });
-      }
-    }).catch(function () { /* keep showing the last data */ });
+    lastCheck = Date.now(); const before = (L.manifest() || {}).updated_at;
+    L.loadManifest().then((m) => { renderStatus(); if (m.updated_at !== before) { renderMarkets(); loadDataset("morph").then(() => toast(T("New prices loaded"))); } }).catch(() => { /* keep the last data */ });
   }
 
-  // ---------------------------------------------------------------- period
-  var PERIOD_YEARS = { "1Y": 1, "3Y": 3, "5Y": 5, "10Y": 10, "20Y": 20, "MAX": 0 };
-  function shiftYears(iso, years) {
-    var d = new Date(iso + "T00:00:00Z"); d.setUTCFullYear(d.getUTCFullYear() - years);
-    return d.toISOString().slice(0, 10);
+  // --------------------------------------------------------------- period
+  const lowerBound = (d, x) => { let a = 0, b = d.length; while (a < b) { const m = (a + b) >> 1; if (d[m] < x) a = m + 1; else b = m; } return a; };
+  function rangeOf() {
+    const d = dataset.data.dates, n = d.length; let a = 0, b = n - 1;
+    if (state.period === "custom") { a = Math.min(lowerBound(d, state.start), n - 1); b = lowerBound(d, state.end); if (b >= n || d[b] > state.end) b--; }
+    else if (PERIODS[state.period]) { const t = new Date(d[n - 1] + "T00:00:00Z"); t.setUTCFullYear(t.getUTCFullYear() - PERIODS[state.period]); a = lowerBound(d, t.toISOString().slice(0, 10)); }
+    const min = Math.min(MIN_DAYS, n - 1);
+    b = Math.max(0, Math.min(n - 1, b)); if (b - a < min) { b = Math.min(n - 1, a + min); a = Math.max(0, b - min); }
+    return [a, b];
   }
-  function periodRange() {
-    var d = dataset.data.dates, first = d[0], lastD = d[d.length - 1];
-    if (state.period === "custom") {
-      return { start: state.start && state.start > first ? state.start : first, end: state.end && state.end < lastD ? state.end : lastD };
+  let settled = null; // the last period that was not part of a movement
+  function remember() { if (settled) { periodHistory.push(settled); if (periodHistory.length > 30) periodHistory.shift(); } }
+  function setRange([a, b], live) { const d = dataset.data.dates; state.period = "custom"; state.start = d[a]; state.end = d[b]; if (live) liveCompute(); else { remember(); compute("morph"); } }
+  function settle() { remember(); compute("none"); }
+  function showDates(from, to) { const d = dataset.data.dates; let a = Math.max(0, Math.min(d.length - 1, lowerBound(d, from))), b = lowerBound(d, to); if (b >= d.length || d[b] > to) b--; if (b - a < MIN_DAYS) b = Math.min(d.length - 1, a + MIN_DAYS); setRange([a, b]); $("stage-chart").scrollIntoView({ block: "nearest", behavior: F.reducedMotion ? "auto" : "smooth" }); }
+  function setPeriod(p) { remember(); state.period = p; compute("reveal"); }
+  function gesture(factor, at, shift, from, to) {
+    const n = dataset.data.dates.length, d = dataset.data.dates, i0 = from === undefined ? last.range[0] : lowerBound(d, from), i1 = to === undefined ? last.range[1] : lowerBound(d, to), len = i1 - i0;
+    const size = Math.round(Math.min(n - 1, Math.max(Math.min(MIN_DAYS, n - 1), len * factor))), anchor = i0 + at * len + shift * len;
+    const a = Math.round(Math.max(0, Math.min(n - 1 - size, anchor - at * size))); setRange([a, a + size], true);
+  }
+  /* Navigation shared by every chart with dates on the x axis. */
+  function nav(dates) {
+    const lastDay = dates[dates.length - 1];
+    return { onGesture: (f, at, sh) => gesture(f, at, sh, dates[0], lastDay), onGestureEnd: settle, onReset: () => setPeriod(state.mode === "live" ? "10Y" : "MAX"), onSelect: (a, b) => showDates(dates[a], dates[b]) };
+  }
+  let liveFrame = 0;
+  function liveCompute() { if (!liveFrame) liveFrame = requestAnimationFrame(() => { liveFrame = 0; compute("none", true); }); }
+
+  // ------------------------------------------------------------- analysis
+  const activeWeights = () => { const w = {}; let any = false; for (const s of state.symbols) { w[s] = state.weights[s]; if (w[s] > 0) any = true; } if (!any) for (const s of state.symbols) w[s] = 1; return w; };
+  function compute(how, live) {
+    if (!dataset) return;
+    try {
+      const full = dataset.data, [i0, i1] = rangeOf(), n = full.assets.length;
+      if (i1 - i0 < 2) throw new Error("Not enough dates in this period.");
+      const data = { assets: full.assets, dates: full.dates.slice(i0, i1 + 1), prices: full.prices.slice(i0, i1 + 1) };
+      const bp = dataset.benchmarkPrices ? dataset.benchmarkPrices.slice(i0, i1 + 1) : null, weights = activeWeights(), cap = Math.max(state.cap, Math.ceil(100 / n) / 100);
+      const report = E.analyze(data, { weights, rebalance: state.rebalance, rf: state.rf, level: state.level, benchmark: state.benchmark || null, benchmarkPrices: bp, maxWeight: cap, estimator: state.estimator, light: !!live });
+      const s = report._series, target = E.normalizeWeights(weights, full.assets);
+      const sim = E.simulate(full, target, state.rebalance); // the whole history, for the timeline and the rolling charts
+      last = { report, data, range: [i0, i1], cap, full: { returns: sim.returns, dates: sim.dates, P: E.periodsPerYear(full.dates) }, opt: { mu: s.moments.mu, cov: s.optCov }, shrinkage: report.expected.shrinkage,
+        benchmarkName: state.benchmark || null, benchmarkSummary: s.benchmarkReturns ? E.summary(s.benchmarkReturns, state.rf, state.level, s.P) : null, compare: null };
+      if (state.compare) last.compare = comparePinned(data, i0, i1);
+      showError(null); render(how, live);
+      if (!live) { settled = { period: state.period, start: state.start, end: state.end }; writeHash(); document.body.classList.add("ready"); }
+    } catch (err) { console.error(err); showError(err); }
+  }
+  /* Frontier and random portfolios are only needed on the Optimize tab. */
+  function frontier() {
+    const r = last.report, s = r._series, key = [r.assets, r.period.start, r.period.end, last.cap, state.rf, state.estimator, dataset.base].join("|");
+    if (frontierCache.key !== key) {
+      frontierCache.key = key; frontierCache.line = E.frontier(last.opt.mu, last.opt.cov, last.cap, s.rfA, 160);
+      frontierCache.cloud = E.randomPortfolios(r.assets.length, 1800, 42, last.cap).map((w) => Object.assign(E.portfolioStats(w, last.opt.mu, last.opt.cov, s.rfA), { weights: w }));
     }
-    var y = PERIOD_YEARS[state.period];
-    var s = y ? shiftYears(lastD, y) : first;
-    return { start: s < first ? first : s, end: lastD };
+    return frontierCache;
   }
-  function markPeriod() {
-    document.querySelectorAll("#period-presets button").forEach(function (b) {
-      b.setAttribute("aria-pressed", String(b.getAttribute("data-period") === state.period));
-    });
-  }
-  document.querySelectorAll("#period-presets button").forEach(function (b) {
-    b.addEventListener("click", function () {
-      state.period = b.getAttribute("data-period"); markPeriod(); C.resetZoom(); compute({ reveal: true });
-    });
-  });
-  ["start", "end"].forEach(function (id) {
-    $(id).addEventListener("change", function () {
-      if (!$(id).value || !dataset) return;
-      var r = periodRange();
-      state.start = id === "start" ? $(id).value : r.start;
-      state.end = id === "end" ? $(id).value : r.end;
-      state.period = "custom"; markPeriod(); C.resetZoom(); compute({ reveal: true });
-    });
-  });
-
-  // ---------------------------------------------------------------- weights
-  var PRESET_NAMES = { equal_weight: "equal", min_variance: "minimum variance", max_sharpe: "maximum Sharpe", risk_parity: "risk parity" };
-  function assetName(s) { var a = L.asset(s); return a ? a.name : ""; }
-
-  function buildWeights() {
-    var box = $("weights"); box.textContent = "";
-    state.symbols.forEach(function (s, i) {
-      var id = "w-" + i;
-      var numberInput = el("input", { type: "number", id: id, min: "0", max: "100", step: "0.1", "aria-label": "Weight of " + s + " in percent" });
-      var range = el("input", { type: "range", min: "0", max: "100", step: "0.1", "aria-label": "Weight of " + s });
-      var remove = state.mode === "live" && state.symbols.length > 1
-        ? el("button", { type: "button", class: "remove", "aria-label": "Remove " + s, title: "Remove " + s, text: "×" }) : null;
-      var row = el("div", { class: "weight-row" }, [
-        el("span", { class: "weight-key", style: "background:" + seriesColor(i) }),
-        el("label", { class: "weight-name", for: id }, [el("strong", { text: s }), state.mode === "live" ? el("small", { text: assetName(s) }) : null]),
-        numberInput, remove, range
-      ]);
-      function set(v, from) {
-        v = Math.max(0, Math.min(100, Number(v) || 0));
-        state.weights[s] = v;
-        if (from !== numberInput) numberInput.value = v.toFixed(1);
-        if (from !== range) range.value = v;
-        updateTotal(); markPreset(null); scheduleCompute();
-      }
-      numberInput.addEventListener("input", function () { set(numberInput.value, numberInput); });
-      range.addEventListener("input", function () { set(range.value, range); });
-      if (remove) remove.addEventListener("click", function () { removeAsset(s); });
-      numberInput.value = state.weights[s].toFixed(1); range.value = state.weights[s];
-      row._set = function (v) { numberInput.value = v.toFixed(1); range.value = v; };
-      box.appendChild(row);
-    });
-    updateTotal();
-    $("asset-count").textContent = state.symbols.length + " / " + CFG.maxAssets;
-    $("asset-search").disabled = state.symbols.length >= CFG.maxAssets;
-    $("asset-search").placeholder = state.symbols.length >= CFG.maxAssets ? "Maximum " + CFG.maxAssets + " assets" : "Add a ticker: name or symbol";
-  }
-  function setWeights(fractions) {
-    var rows = $("weights").children;
-    state.symbols.forEach(function (s, i) {
-      var v = Math.round((fractions[s] || 0) * 1000) / 10;
-      state.weights[s] = v; rows[i]._set(v);
-    });
-    updateTotal();
-  }
-  function updateTotal() {
-    var total = state.symbols.reduce(function (sum, s) { return sum + state.weights[s]; }, 0);
-    $("weights-total").textContent = Math.abs(total - 100) < 0.05 ? "Total 100%" : "Total " + total.toFixed(1) + "%, scaled to 100% in the analysis";
-  }
-  function markPreset(key) {
-    document.querySelectorAll("[data-preset]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-preset") === key)); });
-  }
-  document.querySelectorAll("[data-preset]").forEach(function (b) {
-    b.addEventListener("click", function () {
-      if (!last) return;
-      var key = b.getAttribute("data-preset"), w = {};
-      if (key === "equal_weight") state.symbols.forEach(function (s) { w[s] = 1 / state.symbols.length; });
-      else w = last.report.optimal[key].weights;
-      setWeights(w); markPreset(key); compute({ animate: true });
-      toast("Loaded " + PRESET_NAMES[key] + " weights");
-    });
-  });
-  function addAsset(s) {
-    if (state.symbols.indexOf(s) > -1) { toast(s + " is already in the portfolio"); return; }
-    if (state.symbols.length >= CFG.maxAssets) return;
-    state.symbols.push(s);
-    state.weights[s] = Math.round(100 / state.symbols.length);
-    buildWeights(); markPreset(null); loadDataset({ reveal: true });
-    toast("Added " + s + " (" + assetName(s) + ")");
-  }
-  function removeAsset(s) {
-    state.symbols = state.symbols.filter(function (x) { return x !== s; });
-    delete state.weights[s];
-    buildWeights(); markPreset(null); loadDataset({ reveal: true });
+  function comparePinned(data, i0, i1) {
+    const full = dataset.data, syms = Object.keys(state.compare);
+    const cols = syms.map((s) => { const j = full.assets.indexOf(s); return j > -1 ? full.prices.slice(i0, i1 + 1).map((r) => r[j]) : dataset.extraPrices && dataset.extraPrices[s] ? dataset.extraPrices[s].slice(i0, i1 + 1) : null; });
+    if (cols.some((c) => !c)) return null;
+    const d = { assets: syms, dates: data.dates, prices: data.dates.map((_, t) => cols.map((c) => c[t])) }, target = E.normalizeWeights(state.compare, syms), sim = E.simulate(d, target, state.rebalance);
+    return { returns: sim.returns, summary: E.summary(sim.returns, state.rf, state.level, last.report._series.P), weights: target, assets: syms };
   }
 
-  // ----------------------------------------------------------------- search
-  function buildSearch() {
-    var input = $("asset-search"), list = $("search-results"), active = -1, items = [];
-    function close() { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; }
-    function show() {
-      var q = input.value.trim().toLowerCase();
-      list.textContent = ""; items = [];
-      if (!q) { close(); return; }
-      var all = universe(), starts = [], contains = [];
-      all.forEach(function (a) {
-        var sym = a.symbol.toLowerCase(), name = a.name.toLowerCase();
-        if (sym.indexOf(q) === 0 || sym.replace(/^\^/, "").indexOf(q) === 0) starts.push(a);
-        else if (name.indexOf(q) > -1 || a.category.toLowerCase().indexOf(q) > -1) contains.push(a);
-      });
-      items = starts.concat(contains).slice(0, 8);
-      if (!items.length) {
-        var raw = input.value.trim().toUpperCase().slice(0, 15);
-        var href = CFG.repoUrl + "/issues/new?template=ticker-request.yml&title=" + encodeURIComponent("[Ticker] " + raw) + "&ticker=" + encodeURIComponent(raw);
-        list.appendChild(el("li", { class: "empty" }, ["No match among " + all.length + " tracked assets. ",
-          el("a", { href: href, target: "_blank", rel: "noopener", text: "Request " + (raw || "a ticker") + " on GitHub" })]));
-      }
-      items.forEach(function (a, i) {
-        var q2 = a.quote || {}, ch = q2.change;
-        var li = el("li", { role: "option", id: "opt-" + i, "aria-selected": "false" }, [
-          el("span", { class: "opt-main" }, [el("strong", { text: a.symbol }), el("span", { text: a.name })]),
-          el("span", { class: "opt-side" }, [el("small", { text: a.category }),
-            ch !== null && ch !== undefined ? el("span", { class: "chg " + (ch >= 0 ? "up" : "down"), text: (ch >= 0 ? "▲ " : "▼ ") + pct(Math.abs(ch)) }) : null])
-        ]);
-        li.addEventListener("mousedown", function (e) { e.preventDefault(); pick(i); });
-        list.appendChild(li);
-      });
-      list.hidden = false; input.setAttribute("aria-expanded", "true");
+  // -------------------------------------------------------------- render
+  function render(how, live) {
+    renderVersion++;
+    renderSentence(); renderStage(how); renderTimeline(live); renderKpis(live); markPeriod();
+    if (live) S.live(state.tab, last); else if (rendered[state.tab] === undefined) openTab(state.tab); else renderTab(state.tab, how);
+  }
+  const chartsIn = (tab) => Object.keys(charts).filter((id) => $("tab-" + tab).contains($(id))).map((id) => charts[id]);
+  function renderTab(tab, how) {
+    if (!last) return; rendered[tab] = renderVersion; const mine = renderVersion;
+    Promise.resolve(S.render(tab, last, how || "morph")).then(() => { if (rendered[tab] === mine) for (const c of chartsIn(tab)) c.loading(false); });
+  }
+  /* The first time a tab is needed: show that its charts are coming, let the browser paint, then compute. */
+  function openTab(tab) {
+    for (const c of chartsIn(tab)) c.loading(true);
+    requestAnimationFrame(() => setTimeout(() => { if (state.tab === tab && last && rendered[tab] !== renderVersion) renderTab(tab, "reveal"); }, 0));
+  }
+  function showTab(tab, quiet) {
+    state.tab = TABS.includes(tab) ? tab : "overview";
+    for (const t of TABS) { const on = t === state.tab, b = $("tabbtn-" + t); $("tab-" + t).hidden = !on; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; if (on && !quiet) b.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+    if (!quiet) writeHash();
+    if (rendered[state.tab] !== renderVersion) openTab(state.tab);
+  }
+
+  const isPriceIndex = (s) => { const a = L.asset(s); return !!a && a.type === "index"; };
+  function renderSentence() {
+    const r = last.report, p = r.summary.Portfolio, days = F.daysBetween(r.period.start, r.period.end), short = days < 330, h = $("hero-sentence"), b = (text) => el("b", { text });
+    const toLast = last.range[1] === dataset.data.dates.length - 1, v = short ? p.total_return : p.cagr, up = v >= 0;
+    const when = { span: F.span(days), start: date(r.period.start), end: date(r.period.end), ret: b(pct(Math.abs(v), 1)), vol: b(pct(p.volatility, 1)) };
+    const lead = toLast ? (short ? (up ? "Over the last {span} this portfolio gained {ret} in total, with a volatility of {vol} a year." : "Over the last {span} this portfolio lost {ret} in total, with a volatility of {vol} a year.")
+      : (up ? "Over the last {span} this portfolio grew {ret} a year, with a volatility of {vol}." : "Over the last {span} this portfolio lost {ret} a year, with a volatility of {vol}."))
+      : (short ? (up ? "From {start} to {end} this portfolio gained {ret} in total, with a volatility of {vol} a year." : "From {start} to {end} this portfolio lost {ret} in total, with a volatility of {vol} a year.")
+        : (up ? "From {start} to {end} this portfolio grew {ret} a year, with a volatility of {vol}." : "From {start} to {end} this portfolio lost {ret} a year, with a volatility of {vol}."));
+    const d = r.drawdown, parts = [...I.rich(lead, when), " "];
+    if (d.max_drawdown < -0.0005) parts.push(...I.rich(d.recovery ? "Its worst fall was {fall}, and it took {time} to recover." : "Its worst fall was {fall}, and it has not recovered yet.", { fall: b(pct(d.max_drawdown, 1)), time: d.recovery ? F.span(F.daysBetween(d.trough, d.recovery)) : "" }), " ");
+    if (last.benchmarkSummary) {
+      const bs = last.benchmarkSummary, diff = v - (short ? bs.total_return : bs.cagr), nodes = { bench: last.benchmarkName, diff: b(num(Math.abs(diff * 100), 1)) };
+      parts.push(...I.rich(short ? (diff >= 0 ? "It beat {bench} by {diff} points." : "It trailed {bench} by {diff} points.") : (diff >= 0 ? "It beat {bench} by {diff} points a year." : "It trailed {bench} by {diff} points a year."), nodes));
     }
-    function highlight(i) {
-      Array.prototype.forEach.call(list.children, function (li, k) { li.setAttribute("aria-selected", String(k === i)); });
-      active = i;
-      if (i >= 0) input.setAttribute("aria-activedescendant", "opt-" + i); else input.removeAttribute("aria-activedescendant");
-    }
-    function pick(i) { var a = items[i]; if (!a) return; input.value = ""; close(); addAsset(a.symbol); }
-    input.addEventListener("input", show);
-    input.addEventListener("focus", show);
-    input.addEventListener("blur", function () { setTimeout(close, 120); });
-    input.addEventListener("keydown", function (e) {
-      if (e.key === "ArrowDown") { e.preventDefault(); highlight(Math.min(items.length - 1, active + 1)); }
-      else if (e.key === "ArrowUp") { e.preventDefault(); highlight(Math.max(0, active - 1)); }
-      else if (e.key === "Enter") { e.preventDefault(); pick(active >= 0 ? active : 0); }
-      else if (e.key === "Escape") { close(); }
-    });
+    h.textContent = ""; h.append(...parts);
+    // the small print next to the period
+    const notes = [T("{n} daily returns", { n: F.count(r.period.observations) })];
+    const fd = dataset.firstDates; if (fd) { const late = state.symbols.concat(state.benchmark || []).reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); if (late && fd[late] > "2000-12-31") notes.push(T("history starts with {asset} in {month}", { asset: late, month: F.month(fd[late]) })); }
+    if (last.benchmarkName && isPriceIndex(last.benchmarkName)) notes.push(T("{bench} leaves out dividends", { bench: last.benchmarkName }));
+    $("period-note").textContent = notes.join(", ");
   }
 
-  function buildBenchmark() {
-    var s = $("benchmark"); s.textContent = "";
-    s.appendChild(el("option", { value: "", text: "None" }));
-    if (state.mode === "live") {
-      var groups = {};
-      universe().forEach(function (a) { (groups[a.category] = groups[a.category] || []).push(a); });
-      Object.keys(groups).forEach(function (g) {
-        var og = el("optgroup", { label: g });
-        groups[g].forEach(function (a) { og.appendChild(el("option", { value: a.symbol, text: a.symbol + ", " + a.name })); });
-        s.appendChild(og);
-      });
+  const assetColor = (i) => "--s" + (i % 8 + 1);
+  const assetDash = (i) => (i >= 8 ? [7, 3] : undefined);
+  function renderStage(how) {
+    const r = last.report, s = r._series, data = last.data, w = E.wealth(s.returns), bench = s.benchmarkReturns, name = last.benchmarkName, dates = data.dates;
+    if (state.view === "relative" && !bench) state.view = "growth";
+    $("view-relative").disabled = !bench; $("log-toggle").hidden = state.view !== "growth";
+    for (const b of $("stage-view").children) b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
+    const marks = [], P = T("Portfolio"), pin = T("Pinned");
+    let y, regions = [], hlines = [];
+    if (state.view === "growth") {
+      data.assets.forEach((a, j) => { const p0 = data.prices[0][j]; marks.push({ id: "a:" + a, type: "line", name: a, color: assetColor(j), dash: assetDash(j), width: 1.4, y: data.prices.map((row) => row[j] / p0), tag: data.assets.length <= 6 }); });
+      if (bench && !data.assets.includes(name)) marks.push({ id: "bench", type: "line", name, color: "--ink-3", dash: [6, 4], width: 1.6, y: E.wealth(bench), tag: true });
+      if (last.compare) marks.push({ id: "pin", type: "line", name: pin, color: "--accent", width: 2.2, y: E.wealth(last.compare.returns), tag: true });
+      marks.push({ id: "portfolio", type: "line", name: P, color: "--ink", width: 2.75, y: w, fill: state.log ? undefined : "base", fillAlpha: 0.2, tag: true, lead: true });
+      y = { format: F.numTick, tip: (v) => num(v, 2), log: state.log };
+      for (const m of marks) m.tagFormat = (v) => num(v, 2);
+      const d = r.drawdown; if (d.max_drawdown < -0.02) regions = [{ from: d.peak, to: d.trough, color: "--down", label: T("Worst fall {fall}", { fall: pct(d.max_drawdown, 1) }) }];
+    } else if (state.view === "drawdown") {
+      if (bench) marks.push({ id: "bench", type: "line", name, color: "--ink-3", dash: [6, 4], width: 1.6, y: E.drawdownSeries(bench), tag: true });
+      if (last.compare) marks.push({ id: "pin", type: "line", name: pin, color: "--accent", width: 2.2, y: E.drawdownSeries(last.compare.returns), tag: true });
+      marks.push({ id: "portfolio", type: "line", name: P, color: "--ink", width: 2.25, y: E.drawdownSeries(s.returns), fill: 0, fillDown: true, fillAlpha: 0.3, tag: true, lead: true });
+      y = { format: F.pctTick, tip: (v) => pct(v, 1), zero: true, max: 0 }; for (const m of marks) m.tagFormat = (v) => pct(v, 1);
     } else {
-      dataset.data.assets.forEach(function (a) { s.appendChild(el("option", { value: a, text: a })); });
+      const bw = E.wealth(bench);
+      if (last.compare) { const c = E.wealth(last.compare.returns); marks.push({ id: "pin", type: "line", name: pin, color: "--accent", width: 2.2, y: c.map((v, i) => v / bw[i] - 1), tag: true }); }
+      marks.push({ id: "portfolio", type: "line", name: P, color: "--ink", width: 2.5, y: w.map((v, i) => v / bw[i] - 1), fill: 0, fillAlpha: 0.2, tag: true, lead: true });
+      y = { format: F.pctTick, tip: (v) => F.signed(v, 1), zero: true }; hlines = [{ value: 0, label: name, over: true }]; for (const m of marks) m.tagFormat = (v) => F.signed(v, 1);
     }
+    stage.update(Object.assign({
+      label: T("Value of the portfolio over time"), dates, marks, y, regions, hlines, measure: measurer(dates, w, bench ? E.wealth(bench) : null, data, name), onPlay: playHud(w, dates), title: $("stage-view").querySelector("[aria-pressed=true]").textContent
+    }, nav(dates)), how);
+  }
+  /* What happened between two dates, for the measuring card. */
+  function measurer(dates, w, bw, data, benchName) {
+    return (a, b) => {
+      let peak = w[a], fall = 0; for (let i = a; i <= b; i++) { peak = Math.max(peak, w[i]); fall = Math.min(fall, w[i] / peak - 1); }
+      const days = F.daysBetween(dates[a], dates[b]), rows = [{ color: "--ink", name: T("Portfolio"), value: F.signed(w[b] / w[a] - 1, 1) }];
+      if (days > 400) rows.push({ name: T("a year"), value: F.signed((w[b] / w[a]) ** (365.25 / days) - 1, 1) });
+      rows.push({ name: T("worst fall inside"), value: pct(fall, 1) });
+      if (bw) rows.push({ color: "--ink-3", name: benchName, value: F.signed(bw[b] / bw[a] - 1, 1) });
+      data.assets.slice(0, 8).forEach((s, j) => rows.push({ color: assetColor(j), name: s, value: F.signed(data.prices[b][j] / data.prices[a][j] - 1, 1) }));
+      return { title: T("{start} to {end}, {span}", { start: date(dates[a]), end: date(dates[b]), span: F.span(days) }), rows };
+    };
+  }
+  function playHud(w, dates) {
+    const hud = $("play-hud"); let peak = 1, seen = -1;
+    return (i) => { if (i < seen) { peak = 1; seen = -1; } for (let k = seen + 1; k <= i; k++) peak = Math.max(peak, w[k]); seen = i; hud.textContent = ""; hud.append(F.month(dates[i]), el("b", { text: num(w[i], 2) }), el("span", { text: w[i] >= peak ? T("a new high") : T("{fall} from the peak", { fall: pct(w[i] / peak - 1, 1) }) })); };
+  }
+  function togglePlay() {
+    const b = $("play"), hud = $("play-hud"), idle = () => { hud.hidden = true; b.textContent = ""; b.append(icon("play"), T("Play")); };
+    if (state.view !== "growth") { state.view = "growth"; renderStage("none"); }
+    hud.hidden = false; const on = stage.play(Math.min(16000, 5000 + last.report.period.observations * 3), idle);
+    if (on) { b.textContent = ""; b.append(icon("stop"), T("Stop")); }
+  }
+
+  let timelineKey = "";
+  function renderTimeline(live) {
+    const f = last.full, key = [dataset.data.dates.length, state.symbols.map((s) => s + state.weights[s]), state.rebalance, dataset.base, I.lang(), version].join("|");
+    if (key !== timelineKey) { timelineKey = key; timeline.range = last.range; timeline.setData({ dates: dataset.data.dates, values: E.wealth(f.returns), events: M.SCENARIOS.map((sc) => ({ name: T(sc.name), short: T(sc.short), start: sc.start, end: sc.end })) }); }
+    if (!live || timeline.range !== last.range) timeline.set(last.range);
+  }
+
+  // The eight numbers under the display, each with the benchmark's own.
+  function kpiSpecs() {
+    const r = last.report, p = r.summary.Portfolio, b = last.benchmarkSummary, short = F.daysBetween(r.period.start, r.period.end) < 330, lv = Math.round(state.level * 100), bench = last.benchmarkName;
+    const vs = (v) => (b ? bench + " " + v : null);
+    const list = [
+      short ? ["total_return", T("Total return"), p.total_return, (v) => pct(v), vs(b && pct(b.total_return)), T("Less than a year, so not annualized")] : ["cagr", T("Return a year"), p.cagr, (v) => pct(v), vs(b && pct(b.cagr)), T("Total {ret}", { ret: pct(p.total_return, 1) })],
+      ["volatility", T("Volatility"), p.volatility, (v) => pct(v), vs(b && pct(b.volatility)), T("a year")],
+      ["sharpe", T("Sharpe ratio"), p.sharpe, (v) => num(v), T("95%: {low} to {high}", { low: num(p.sharpe_low, 1), high: num(p.sharpe_high, 1) }), ""],
+      ["max_drawdown", T("Worst fall"), p.max_drawdown, (v) => pct(v), vs(b && pct(b.max_drawdown)), F.month(r.drawdown.trough)],
+      ["var_historical", T("VaR {lv}%, one day", { lv }), -p.var_historical, (v) => pct(v), vs(b && pct(-b.var_historical)), T("one day in {n} is worse", { n: Math.round(1 / (1 - state.level)) })],
+      ["cvar_historical", T("CVaR {lv}%, one day", { lv }), -p.cvar_historical, (v) => pct(v), vs(b && pct(-b.cvar_historical)), T("average of the days beyond VaR")]
+    ];
+    if (r.benchmark) list.push(["beta", T("Beta"), r.benchmark.beta, (v) => num(v), T("moves with {bench}", { bench }), ""], ["alpha", T("Alpha"), r.benchmark.alpha, (v) => F.signed(v, 2), T("a year, beyond its beta"), ""]);
+    else list.push(["sortino", T("Sortino ratio"), p.sortino, (v) => num(v), T("counts only losses as risk"), ""], ["diversification_ratio", T("Diversification ratio"), r.risk.diversification_ratio, (v) => num(v), T("1 means no benefit"), ""]);
+    return list;
+  }
+  function renderKpis(live) {
+    const box = $("kpis"), list = kpiSpecs(), key = list.map((k) => k[0] + k[1]).join() + I.lang();
+    if (box._key !== key) { box._key = key; box.textContent = ""; for (const k of list) box.append(el("div", { class: "kpi" }, [el("div", { class: "kpi-label" }, [el("span", { text: k[1], title: k[1] }), infoButton(k[0])]), el("div", { class: "kpi-value" }), el("div", { class: "kpi-sub" })])); }
+    list.forEach((k, i) => { const tile = box.children[i]; roll(tile.children[1], k[2], k[3], live); tile.children[2].textContent = k[4] || k[5]; });
+  }
+  /* Numbers run to their new value. */
+  function roll(node, to, fmt, instant) {
+    const from = node._v; node._v = to; node._run = (node._run || 0) + 1; const run = node._run;
+    if (instant || F.reducedMotion || from === undefined || !Number.isFinite(from) || !Number.isFinite(to)) { node.textContent = fmt(to); return; }
+    const t0 = performance.now(), step = (t) => { const u = Math.min(1, (t - t0) / 520), e = 1 - (1 - u) ** 3; if (node._run !== run) return; node.textContent = fmt(from + (to - from) * e); if (u < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
+  }
+
+  function markPeriod() {
+    for (const b of $("period-presets").children) b.setAttribute("aria-pressed", String(b.dataset.period === state.period));
+    const d = dataset.data.dates, [a, b] = last.range; $("start").value = d[a]; $("end").value = d[b]; for (const id of ["start", "end"]) { $(id).min = d[0]; $(id).max = d[d.length - 1]; }
+    $("period-back").disabled = !periodHistory.length;
+  }
+
+  // ---------------------------------------------------------- portfolio
+  const assetName = (s) => { const a = L.asset(s); return a ? a.name : ""; };
+  function buildWeights() {
+    const box = $("weights"); box.textContent = "";
+    state.symbols.forEach((s, i) => {
+      const n = el("input", { type: "number", id: "w-" + i, min: 0, max: 100, step: 0.1, inputmode: "decimal", "aria-label": T("Weight of {asset}, percent", { asset: s }) });
+      const range = el("input", { type: "range", min: 0, max: 100, step: 0.5, "aria-label": T("Weight of {asset}", { asset: s }) });
+      const remove = state.mode === "live" && state.symbols.length > 1 ? el("button", { type: "button", class: "iconbtn remove", "aria-label": T("Remove {asset}", { asset: s }), title: T("Remove {asset}", { asset: s }), onclick: () => removeAsset(s) }, [icon("close")]) : el("span");
+      const row = el("div", { class: "asset", style: `--c:var(${assetColor(i)})`, "data-symbol": s }, [
+        el("label", { class: "asset-id", for: "w-" + i }, [el("strong", { text: s })]), el("canvas", { class: "spark", "aria-hidden": "true" }), el("span", { class: "asset-weight" }, [n]), remove,
+        el("span", { class: "asset-name", text: assetName(s), title: assetName(s) }), el("span", { class: "asset-price" }), range]);
+      const show = (v, skip) => { if (skip !== n) n.value = v.toFixed(1); if (skip !== range) range.value = v; row.style.setProperty("--v", v + "%"); };
+      const input = (src) => () => { const v = Math.max(0, Math.min(100, Number(src.value) || 0)); state.weights[s] = v; show(v, src); mixChanged(); markPreset(null); liveCompute(); slow(); };
+      n.addEventListener("input", input(n)); range.addEventListener("input", input(range)); n.addEventListener("change", () => show(state.weights[s]));
+      row._show = show; show(state.weights[s]); box.append(row);
+    });
+    mixChanged(); buildQuotes();
+    const full = state.symbols.length >= CFG.maxAssets; $("asset-count").textContent = T("{n} of {max}", { n: state.symbols.length, max: CFG.maxAssets }); $("asset-search").disabled = full;
+    $("asset-search").placeholder = full ? T("The mix is full: {max} assets", { max: CFG.maxAssets }) : T("Add an asset: name or ticker");
+  }
+  const slow = F.debounce(() => compute("none"), 180);
+  function mixChanged() {
+    const total = state.symbols.reduce((a, s) => a + state.weights[s], 0), bar = $("mixbar");
+    while (bar.children.length < state.symbols.length) bar.append(el("i")); while (bar.children.length > state.symbols.length) bar.lastChild.remove();
+    state.symbols.forEach((s, i) => { bar.children[i].style.setProperty("--c", `var(${assetColor(i)})`); bar.children[i].style.width = (total ? state.weights[s] / total * 100 : 0) + "%"; });
+    const off = Math.abs(total - 100) >= 0.05; $("weights-total").hidden = !off; if (off) $("weights-total").textContent = T("The weights add up to {total}: they are scaled to 100% in the analysis.", { total: pct(total / 100, 1) });
+  }
+  /* Weights with one decimal that add up to exactly 100: the largest takes the rounding. */
+  function round100(w) {
+    const out = {}, keys = Object.keys(w), total = keys.reduce((a, k) => a + w[k], 0) || 1; let sum = 0, big = keys[0];
+    for (const k of keys) { out[k] = Math.round(w[k] / total * 1000) / 10; sum += out[k]; if (out[k] > out[big]) big = k; }
+    out[big] = Math.round((out[big] + 100 - sum) * 10) / 10; return out;
+  }
+  /* Load new weights: the sliders glide while the charts change shape. */
+  function setWeights(fractions, message) {
+    const from = {}, to = round100(Object.fromEntries(state.symbols.map((s) => [s, fractions[s] || 0]))); for (const s of state.symbols) { from[s] = state.weights[s]; state.weights[s] = to[s]; }
+    mixChanged(); compute("morph"); if (message) toast(message);
+    const rows = [...$("weights").children], t0 = performance.now(), dur = F.reducedMotion ? 0 : 520;
+    const step = (t) => { const u = dur ? Math.min(1, Math.max(0, (t - t0) / dur)) : 1, e = 1 - (1 - u) ** 3; rows.forEach((row) => { const s = row.dataset.symbol; if (state.weights[s] === to[s]) row._show(from[s] + (to[s] - from[s]) * e); }); if (u < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
+  }
+  const loadWeights = (arr, message, preset) => { const w = {}; last.report.assets.forEach((a, i) => { w[a] = arr[i]; }); markPreset(preset || null); setWeights(w, message); };
+  function markPreset(key) { for (const b of document.querySelectorAll("[data-preset]")) b.setAttribute("aria-pressed", String(b.dataset.preset === key)); }
+  function addAsset(s) {
+    if (state.symbols.includes(s)) { toast(T("{asset} is already in the mix", { asset: s })); return; }
+    if (state.symbols.length >= CFG.maxAssets) { toast(T("The mix is full: {max} assets", { max: CFG.maxAssets })); return; }
+    // the new asset gets an equal share, the others make room in proportion
+    const share = 100 / (state.symbols.length + 1), total = state.symbols.reduce((a, x) => a + state.weights[x], 0) || 1;
+    for (const x of state.symbols) state.weights[x] = state.weights[x] / total * (100 - share);
+    state.symbols.push(s); state.weights[s] = share; state.weights = round100(state.weights); markPreset(null); buildWeights(); loadDataset("morph"); toast(T("Added {asset}, {name}", { asset: s, name: assetName(s) }));
+  }
+  function removeAsset(s) { state.symbols = state.symbols.filter((x) => x !== s); delete state.weights[s]; if (state.pair && state.pair.includes(s)) state.pair = null; markPreset(null); buildWeights(); loadDataset("morph"); }
+  function changeNode(ch) { return ch === null || ch === undefined ? el("span", { text: "" }) : el("span", { class: "chg " + (ch >= 0 ? "up" : "down"), text: F.signed(ch, 2) }); }
+  function buildQuotes() {
+    for (const row of $("weights").children) {
+      const a = L.asset(row.dataset.symbol), q = a && a.quote, cell = row.querySelector(".asset-price"), cv = row.querySelector("canvas"); cell.textContent = "";
+      if (state.mode !== "live" || !q) continue;
+      cell.append(money(q.price, a.currency) + " ", changeNode(q.change)); row.title = (a.quality || []).join("\n");
+      requestAnimationFrame(() => Kit.spark(cv, q.spark, F.cssVar(row, q.change >= 0 ? "--up" : "--down"), q.prev_close));
+    }
+  }
+
+  function buildSearch() {
+    const input = $("asset-search"), list = $("search-results"); let active = -1, items = [];
+    const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; };
+    const mark = (i) => { active = i;[...list.children].forEach((li, k) => { li.setAttribute("aria-selected", String(k === i)); if (k === i) li.scrollIntoView({ block: "nearest" }); }); if (i >= 0) input.setAttribute("aria-activedescendant", "opt-" + i); else input.removeAttribute("aria-activedescendant"); };
+    const pick = (i) => { const a = items[i]; if (!a) return; input.value = ""; close(); addAsset(a.symbol); };
+    const show = () => {
+      const q = input.value.trim().toLowerCase(), all = universe().filter((a) => !state.symbols.includes(a.symbol)); list.textContent = "";
+      const score = (a) => { const s = a.symbol.toLowerCase().replace(/^\^/, ""), n = a.name.toLowerCase(); return !q ? ((L.manifest().featured || []).includes(a.symbol) ? 1 : 9) : s === q ? 0 : s.startsWith(q) ? 1 : n.startsWith(q) ? 2 : n.includes(q) ? 3 : (a.category + " " + T(a.category)).toLowerCase().includes(q) ? 4 : 9; };
+      items = all.map((a) => [score(a), a]).filter((x) => x[0] < 9).sort((x, y) => x[0] - y[0]).slice(0, 12).map((x) => x[1]);
+      if (!items.length && q) {
+        const raw = input.value.trim().toUpperCase().slice(0, 15), href = `${CFG.repoUrl}/issues/new?template=ticker-request.yml&title=${encodeURIComponent("[Ticker] " + raw)}&ticker=${encodeURIComponent(raw)}`;
+        list.append(el("li", { class: "empty" }, [T("Not among the {n} assets on file.", { n: all.length }) + " ", el("a", { href, target: "_blank", rel: "noopener", text: T("Ask for {ticker} on GitHub", { ticker: raw }) })]));
+      }
+      items.forEach((a, i) => list.append(el("li", { role: "option", id: "opt-" + i, "aria-selected": "false", onmousedown: (e) => { e.preventDefault(); pick(i); } }, [el("span", { class: "opt-main" }, [el("strong", { text: a.symbol + " " }), el("span", { text: a.name })]), el("span", { class: "opt-side" }, [el("small", { text: T(a.category) })])])));
+      list.hidden = !list.children.length; input.setAttribute("aria-expanded", String(!list.hidden)); active = -1;
+    };
+    input.addEventListener("input", show); input.addEventListener("focus", show); input.addEventListener("blur", () => setTimeout(close, 120));
+    input.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") mark(Math.min(items.length - 1, active + 1)); else if (e.key === "ArrowUp") mark(Math.max(0, active - 1)); else if (e.key === "Enter") pick(Math.max(0, active)); else if (e.key === "Escape") close(); else return; e.preventDefault(); });
+  }
+  function buildBenchmark() {
+    const s = $("benchmark"); s.textContent = ""; s.append(el("option", { value: "", text: T("nothing") }));
+    if (state.mode === "live") { const groups = {}; for (const a of universe()) (groups[a.category] = groups[a.category] || []).push(a); for (const g of Object.keys(groups)) s.append(el("optgroup", { label: T(g) }, groups[g].map((a) => el("option", { value: a.symbol, text: a.symbol + ", " + a.name })))); }
+    else for (const a of dataset ? dataset.data.assets : []) s.append(el("option", { value: a, text: a }));
     s.value = state.benchmark;
   }
 
-  // -------------------------------------------------------------- settings
-  function bind(id, fn, evt, reload) {
-    $(id).addEventListener(evt || "change", function () { fn($(id).value); if (reload) loadDataset({ reveal: true }); else scheduleCompute(); });
-  }
-  bind("rebalance", function (v) { state.rebalance = v; });
-  bind("rf", function (v) { state.rf = (Number(v) || 0) / 100; }, "input");
-  bind("var-level", function (v) { state.level = Number(v); });
-  bind("window", function (v) { state.window = Number(v); });
-  bind("max-weight", function (v) {
-    var minCap = Math.ceil(100 / state.symbols.length);
-    state.cap = Math.max(minCap, Math.min(100, Number(v) || 100)) / 100;
-  });
-  $("benchmark").addEventListener("change", function () {
-    state.benchmark = $("benchmark").value;
-    if (state.mode === "live") loadDataset({ reveal: true }); else compute({ reveal: true });
-  });
-  $("base-currency").addEventListener("change", function () {
-    state.base = $("base-currency").value === "local" ? null : $("base-currency").value;
-    loadDataset({ reveal: true });
-  });
-  $("log-scale").addEventListener("change", function () { state.logScale = $("log-scale").checked; if (last) renderGrowth(last, { animate: false }); });
-  bind("mc-amount", function (v) { state.mc.amount = Math.max(1, Number(v) || 10000); }, "input");
-  bind("mc-years", function (v) { state.mc.years = Number(v); });
-  bind("mc-block", function (v) { state.mc.block = Number(v); });
-  $("reset-zoom").addEventListener("click", function () { C.resetZoom(); });
-  $("estimator").addEventListener("change", function () { state.estimator = $("estimator").value; cache.key = ""; compute({ animate: true }); });
-  $("pin-portfolio").addEventListener("click", function () {
-    var w = {}; state.symbols.forEach(function (s) { w[s] = state.weights[s]; });
-    state.compare = w; toast("Pinned. Change the weights to compare with it");
-    loadDataset({});
-  });
-  $("unpin-portfolio").addEventListener("click", function () { state.compare = null; loadDataset({}); });
-  document.querySelectorAll("#tabs [role=tab]").forEach(function (b) {
-    b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); });
-    b.addEventListener("keydown", function (e) {
-      var i = TABS.indexOf(b.getAttribute("data-tab"));
-      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-        e.preventDefault();
-        var next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
-        showTab(next); $("tabbtn-" + next).focus();
-      }
-    });
-  });
-  $("print-report").addEventListener("click", printReport);
-
-  $("file-input").addEventListener("change", function (e) {
-    var file = e.target.files[0];
-    if (!file) return;
-    var reader = new FileReader();
-    reader.onload = function () {
-      try {
-        var parsed = E.parseCSV(String(reader.result));
-        state.mode = "file"; datasetVersion++;
-        $("notice").hidden = true;
-        useFileData(parsed, file.name); toast("Loaded " + file.name);
-      } catch (err) { $("data-error").textContent = err.message; $("data-error").hidden = false; }
-      e.target.value = "";
-    };
-    reader.readAsText(file);
-  });
-  $("back-live").addEventListener("click", function () { location.reload(); });
-  $("download-sample").addEventListener("click", function () { download("sample_prices.csv", window.PA_SAMPLE_CSV, "text/csv"); });
-  $("share").addEventListener("click", function () {
-    writeHash();
-    var url = location.href;
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { toast("Link copied: it opens this exact portfolio"); }, function () { toast(url); });
-    else toast(url);
-  });
-  $("export-json").addEventListener("click", function () {
-    if (!last) return;
-    var r = Object.assign({}, last.report); delete r._series;
-    r.data = { mode: state.mode, base_currency: dataset.base || "local", source: state.mode === "live" ? L.manifest().source : state.fileName,
-      updated_at: state.mode === "live" ? L.manifest().updated_at : null };
-    download("portfolio-report.json", JSON.stringify(r, null, 2), "application/json");
-  });
-  $("export-csv").addEventListener("click", function () {
-    if (!last) return;
-    var s = last.report._series, w = E.wealth(s.returns), dd = E.drawdownSeries(s.returns);
-    var lines = ["date,portfolio_value,drawdown,daily_return", last.data.dates[0] + ",1,0,"];
-    s.dates.forEach(function (d, i) { lines.push([d, w[i + 1], dd[i + 1], s.returns[i]].join(",")); });
-    download("portfolio-series.csv", lines.join("\n"), "text/csv");
-  });
-
-  // --------------------------------------------------------------- compute
-  var scheduleCompute = debounce(function () { compute({ animate: true }); }, 80);
-
-  function compute(opts) {
-    if (!dataset) return;
-    opts = opts || {};
-    try {
-      var r = periodRange(), full = dataset.data;
-      var i0 = full.dates.findIndex(function (d) { return d >= r.start; });
-      var i1 = full.dates.length - 1;
-      while (i1 > 0 && full.dates[i1] > r.end) i1--;
-      if (i0 < 0 || i1 - i0 < 2) throw new Error("Not enough dates in this period.");
-      var data = { assets: full.assets, dates: full.dates.slice(i0, i1 + 1), prices: full.prices.slice(i0, i1 + 1) };
-      var bp = dataset.benchmarkPrices ? dataset.benchmarkPrices.slice(i0, i1 + 1) : null;
-      var weights = {}, any = false;
-      state.symbols.forEach(function (s) { weights[s] = state.weights[s]; if (state.weights[s] > 0) any = true; });
-      if (!any) state.symbols.forEach(function (s) { weights[s] = 1; });
-      var minCap = Math.ceil(100 / data.assets.length) / 100;
-      var benchName = state.benchmark || null;
-      var report = E.analyze(data, {
-        weights: weights, rebalance: state.rebalance, rf: state.rf, level: state.level,
-        benchmark: benchName, benchmarkPrices: bp, maxWeight: Math.max(state.cap, minCap)
-      });
-      var s = report._series, m = s.moments, cap = Math.max(state.cap, minCap);
-      // The optimizers use the chosen covariance estimator; descriptive risk keeps the sample covariance.
-      var lw = state.estimator === "ledoit_wolf" ? M.ledoitWolf(s.assetReturns) : null;
-      var opt = lw ? { mu: m.mu, cov: lw.cov } : m;
-      var key = [data.assets.join(","), data.dates[0], data.dates[data.dates.length - 1], state.cap, state.rf, dataset.base, state.estimator].join("|");
-      if (cache.key !== key) {
-        cache.key = key;
-        cache.frontier = E.frontier(opt.mu, opt.cov, cap, s.rfA, 90);
-        cache.cloud = E.randomPortfolios(data.assets.length, 2500, 42, cap).map(function (w) {
-          var st = E.portfolioStats(w, opt.mu, opt.cov, s.rfA); st.weights = w; return st;
-        });
-        cache.optimal = null;
-        if (lw) {
-          cache.optimal = {};
-          [["min_variance", E.minVariance(opt.cov, cap)], ["max_sharpe", E.maxSharpe(opt.mu, opt.cov, s.rfA, cap)], ["risk_parity", E.riskParity(opt.cov)]]
-            .forEach(function (pair) {
-              var st = E.portfolioStats(pair[1], opt.mu, opt.cov, s.rfA), w = {};
-              data.assets.forEach(function (a, i) { w[a] = pair[1][i]; });
-              cache.optimal[pair[0]] = { weights: w, "return": st["return"], volatility: st.volatility, sharpe: st.sharpe };
-            });
-        }
-      }
-      if (cache.optimal) report.optimal = cache.optimal;
-      var cmp = null;
-      if (state.compare && dataset.extraPrices !== undefined) cmp = compareSeries(data, i0, i1);
-      last = { report: report, data: data, benchmarkPrices: bp, benchmarkName: benchName, opt: opt,
-        shrinkage: lw ? lw.delta : null, compare: cmp, range: [i0, i1] };
-      $("data-error").hidden = true;
-      $("start").min = full.dates[0]; $("start").max = full.dates[full.dates.length - 1];
-      $("end").min = full.dates[0]; $("end").max = full.dates[full.dates.length - 1];
-      $("start").value = data.dates[0]; $("end").value = data.dates[data.dates.length - 1];
-      render(last, opts);
-      writeHash();
-      document.body.classList.add("ready");
-    } catch (err) {
-      $("data-error").textContent = err.message; $("data-error").hidden = false;
-    }
-  }
-
-  // ----------------------------------------------------------------- render
-  var TABS = ["overview", "risk", "optimize", "backtest", "stress", "factors", "projection", "holdings", "details"];
-  var renderVersion = 0, renderedTab = {};
-  function render(res, opts) {
-    opts = opts || {};
-    renderVersion++;
-    renderPeriodNote(res); renderHero(res); renderKpis(res);
-    renderTab(state.tab, opts);
-  }
-  function renderTab(tab, opts) {
-    if (!last) return;
-    opts = opts || {};
-    var res = last, o = { reveal: !!opts.reveal, animate: opts.animate !== false };
-    renderedTab[tab] = renderVersion;
-    if (tab === "overview") { renderGrowth(res, o); renderCompare(res); renderDrawdown(res, o); renderMonthly(res, o); }
-    else if (tab === "risk") { S.riskModels(api(), res, o); renderRolling(res, o); renderRisk(res, o); renderDistribution(res, o); renderCorrelation(res, o); }
-    else if (tab === "optimize") { renderFrontier(res, o); renderOptimalTable(res); S.blackLitterman(api(), res, o); }
-    else if (tab === "backtest") S.backtest(api(), res, o);
-    else if (tab === "stress") S.stress(api(), res, o);
-    else if (tab === "factors") S.factors(api(), res, o);
-    else if (tab === "projection") renderMonteCarlo(res, o);
-    else if (tab === "holdings") S.holdings(api(), res, o);
-    else if (tab === "details") renderMetrics(res);
-  }
-  function showTab(tab, quiet) {
-    if (TABS.indexOf(tab) === -1) tab = "overview";
-    state.tab = tab;
-    TABS.forEach(function (t) {
-      var on = t === tab;
-      $("tab-" + t).hidden = !on;
-      $("tabbtn-" + t).setAttribute("aria-selected", String(on));
-      $("tabbtn-" + t).tabIndex = on ? 0 : -1;
-    });
-    if (!quiet) writeHash();
-    if (last && renderedTab[tab] !== renderVersion) renderTab(tab, { reveal: true });
-  }
-
-  /* One sentence that says what happened to this portfolio, in plain words. */
-  function renderHero(res) {
-    var r = res.report, p = r.summary.Portfolio, years = r.period.observations / E.P;
-    var mix = res.data.assets.map(function (a) { return pct(r.weights[a], 0) + " " + a; }).join(", ");
-    var cur = dataset.base ? ({ USD: "US dollars", EUR: "euros", GBP: "pounds", CHF: "Swiss francs", JPY: "yen" }[dataset.base] || dataset.base) : "local currencies";
-    $("hero-mix").textContent = mix + (state.mode === "live" ? ", measured in " + cur : "") + ", rebalanced " +
-      ({ daily: "daily", monthly: "monthly", quarterly: "quarterly", none: "never" }[r.settings.rebalance]) + ".";
-    var h = $("hero-sentence"); h.textContent = "";
-    function b(text, cls) { return el("b", { class: cls || null, text: text }); }
-    var span = years >= 1.5 ? "Over the last " + (years < 9.5 ? years.toFixed(1).replace(/\.0$/, "") : Math.round(years)) + " years" : "Over the last " + Math.round(years * 12) + " months";
-    var verb = p.cagr >= 0 ? " this portfolio grew " : " this portfolio lost ";
-    [span + verb, b(pct(Math.abs(p.cagr), 1) + " a year"), " with a volatility of ", b(pct(p.volatility, 1)), ". Its worst fall was ",
-      b(pct(p.max_drawdown, 1), "neg"), d(r.drawdown)].forEach(function (x) { h.appendChild(typeof x === "string" ? document.createTextNode(x) : x); });
-    function d(dd) { return dd.recovery ? ", and it took " + Math.round(dd.periods_to_recovery / 21) + " months to recover." : " and it has not recovered yet."; }
-    if (r.benchmark && res.benchmarkName) {
-      var bench = res.benchmarkPrices ? null : r.summary[res.benchmarkName];
-      var bc = bench ? bench.cagr : E.summary(r._series.benchmarkReturns, r.settings.risk_free, r.settings.var_level).cagr;
-      var diff = p.cagr - bc;
-      [" It ", diff >= 0 ? "beat " : "trailed ", res.benchmarkName, " by ", b(Math.abs(diff * 100).toFixed(1) + " points a year", diff >= 0 ? "pos" : "neg"), "."]
-        .forEach(function (x) { h.appendChild(typeof x === "string" ? document.createTextNode(x) : x); });
-    }
-  }
-
-  /* Pinned portfolio: returns over the same dates, for the comparison. */
-  function compareSeries(data, i0, i1) {
-    var full = dataset.data, w = state.compare, syms = Object.keys(w);
-    var cols = syms.map(function (s) {
-      var j = full.assets.indexOf(s);
-      if (j > -1) return full.prices.slice(i0, i1 + 1).map(function (row) { return row[j]; });
-      return dataset.extraPrices[s] ? dataset.extraPrices[s].slice(i0, i1 + 1) : null;
-    });
-    if (cols.some(function (c) { return !c; })) return null;
-    var d = { assets: syms, dates: data.dates, prices: data.dates.map(function (_, t) { return cols.map(function (c) { return c[t]; }); }) };
-    var target = E.normalizeWeights(w, syms), sim = E.simulate(d, target, state.rebalance);
-    return { name: "Pinned", returns: sim.returns, summary: E.summary(sim.returns, state.rf, state.level), weights: target, assets: syms };
-  }
-  function renderCompare(res) {
-    var c = res.compare, t = $("compare-table");
-    $("unpin-portfolio").hidden = !state.compare; $("pin-portfolio").textContent = state.compare ? "Pin current weights instead" : "Pin this portfolio";
-    t.hidden = !c; t.textContent = "";
-    if (!c) { $("compare-note").textContent = "Pin the current weights, then change them: both portfolios are drawn on the charts and compared here."; return; }
-    $("compare-note").textContent = "Pinned: " + c.assets.map(function (a, i) { return pct(c.weights[i], 0) + " " + a; }).join(", ") + ".";
-    var p = res.report.summary.Portfolio, rows = [["CAGR", "cagr", pct, 1], ["Volatility", "volatility", pct, -1], ["Sharpe ratio", "sharpe", num, 1],
-      ["Max drawdown", "max_drawdown", pct, 1], ["VaR " + Math.round(state.level * 100) + "%, 1 day", "var_historical", pct, -1]];
-    t.appendChild(el("thead", null, [el("tr", null, [el("th", { text: "" }), el("th", { text: "Current" }), el("th", { text: "Pinned" }), el("th", { text: "Difference" })])]));
-    var tb = el("tbody");
-    rows.forEach(function (row) {
-      var a = p[row[1]], bb = c.summary[row[1]], diff = a - bb, better = diff * row[3] > 0;
-      tb.appendChild(el("tr", null, [el("th", { scope: "row", text: row[0] }), el("td", { text: row[2](a) }), el("td", { text: row[2](bb) }),
-        el("td", { class: Math.abs(diff) < 1e-12 ? "muted" : (better ? "num-pos" : "num-neg"), text: (diff > 0 ? "+" : diff < 0 ? MINUS : "") + row[2](Math.abs(diff)) })]));
-    });
-    t.appendChild(tb);
-  }
-
-  /* A printable report: the overview, risk and stress tabs one after the other. */
-  function printReport() {
-    if (!last) return;
-    var keep = state.tab, panels = ["overview", "risk", "stress"];
-    document.body.classList.add("printing");
-    panels.forEach(function (t) { $("tab-" + t).setAttribute("data-print", ""); $("tab-" + t).hidden = false; if (renderedTab[t] !== renderVersion) renderTab(t, { animate: false }); });
-    setTimeout(function () { window.print(); }, 400);
-    window.addEventListener("afterprint", function done() {
-      window.removeEventListener("afterprint", done);
-      document.body.classList.remove("printing");
-      panels.forEach(function (t) { $("tab-" + t).removeAttribute("data-print"); });
-      showTab(keep, true);
-    });
-  }
-
-  /* What sections.js needs from the app. */
-  function api() {
-    return { state: state, get dataset() { return dataset; }, el: el, $: $, pct: pct, num: num, fmtDate: fmtDate, money: money, css: css,
-      seriesColor: seriesColor, infoButton: infoButton, fillInfoSlots: fillInfoSlots, toast: toast, storage: storage,
-      setWeights: setWeights, markPreset: markPreset, compute: compute, writeHash: writeHash, MINUS: MINUS,
-      showTab: showTab, version: renderVersion, debounce: debounce };
-  }
-
-  function renderPeriodNote(res) {
-    var p = res.report.period, cur = dataset.base ? "in " + dataset.base : "in local currencies";
-    $("period-note").textContent = "From " + fmtDate(p.start) + " to " + fmtDate(p.end) + ", " + p.observations.toLocaleString("en-US") +
-      " daily returns" + (state.mode === "live" ? ", " + cur : "") + ". Past results do not predict future ones.";
-  }
-
-  // KPI tiles: built once, then values count up to their new level.
-  var KPIS = [
-    ["cagr", "CAGR", function (r) { return r.summary.Portfolio.cagr; }, pct, function (r) { return "Total " + pct(r.summary.Portfolio.total_return, 1) + " over " + (r.period.observations / E.P).toFixed(1) + " years"; }],
-    ["volatility", "Volatility", function (r) { return r.summary.Portfolio.volatility; }, pct, function () { return "Annualized, from daily returns"; }],
-    ["sharpe", "Sharpe ratio", function (r) { return r.summary.Portfolio.sharpe; }, num, function (r) { return "Risk-free rate " + pct(r.settings.risk_free); }],
-    ["sortino", "Sortino ratio", function (r) { return r.summary.Portfolio.sortino; }, num, function () { return "Downside deviation below risk-free"; }],
-    ["max_drawdown", "Max drawdown", function (r) { return r.summary.Portfolio.max_drawdown; }, pct, function (r) { return fmtDate(r.drawdown.peak) + " → " + fmtDate(r.drawdown.trough); }],
-    ["var_historical", function (r) { return "VaR " + Math.round(r.settings.var_level * 100) + "%, 1 day"; }, function (r) { return r.summary.Portfolio.var_historical; }, pct, function (r) { return "Historical; Gaussian gives " + pct(r.summary.Portfolio.var_gaussian); }],
-    ["cvar_historical", function (r) { return "CVaR " + Math.round(r.settings.var_level * 100) + "%, 1 day"; }, function (r) { return r.summary.Portfolio.cvar_historical; }, pct, function () { return "Average loss beyond VaR"; }],
-    ["diversification_ratio", "Diversification ratio", function (r) { return r.risk.diversification_ratio; }, num, function () { return "1.00 = no diversification"; }]
-  ];
-  var BENCH_KPIS = [
-    ["beta", "Beta", function (r) { return r.benchmark.beta; }, num, function (r) { return "vs " + r.settings.benchmark + ", correlation " + num(r.benchmark.correlation); }],
-    ["alpha", "Alpha", function (r) { return r.benchmark.alpha; }, pct, function (r) { return "vs " + r.settings.benchmark + ", annualized"; }],
-    ["tracking_error", "Tracking error", function (r) { return r.benchmark.tracking_error; }, pct, function (r) { return "vs " + r.settings.benchmark; }],
-    ["information_ratio", "Information ratio", function (r) { return r.benchmark.information_ratio; }, num, function (r) { return "vs " + r.settings.benchmark; }]
-  ];
-  function buildKpis(box, specs) {
-    if (box.childElementCount) return;
-    specs.forEach(function (k) {
-      var lab = el("span", { class: "kpi-label-text" });
-      box.appendChild(el("div", { class: "kpi" }, [
-        el("div", { class: "kpi-label" }, [lab, infoButton(k[0])]),
-        el("div", { class: "kpi-value" }), el("div", { class: "kpi-sub" })
-      ]));
-    });
-  }
-  function fillKpis(box, specs, r) {
-    specs.forEach(function (k, i) {
-      var tile = box.children[i];
-      tile.querySelector(".kpi-label-text").textContent = typeof k[1] === "function" ? k[1](r) : k[1];
-      animateValue(tile.querySelector(".kpi-value"), k[2](r), k[3]);
-      var sub = k[4](r); tile.querySelector(".kpi-sub").textContent = sub; tile.querySelector(".kpi-sub").title = sub;
-    });
-  }
-  function renderKpis(res) {
-    var r = res.report;
-    buildKpis($("kpis"), KPIS); fillKpis($("kpis"), KPIS, r);
-    $("kpis-bench").hidden = !r.benchmark;
-    if (r.benchmark) { buildKpis($("kpis-bench"), BENCH_KPIS); fillKpis($("kpis-bench"), BENCH_KPIS, r); }
-  }
-
-  // -------------------------------------------------------------- live UI
+  // ------------------------------------------------------------ live strip
   function renderStatus() {
-    var pill = $("data-pill"), m = L.manifest();
-    pill.textContent = "";
-    var dot = el("span", { class: "dot" }), text;
+    const box = $("data-status"), m = L.manifest(); box.textContent = ""; box.className = "status"; let text;
     if (state.mode === "live" && m) {
-      var open = m.assets.some(function (a) { return a.quote && a.quote.market_open && a.type !== "crypto"; });
-      pill.className = "pill " + (m.simulated ? "sim" : open ? "live" : "idle");
-      text = (m.simulated ? "Simulated data, " : open ? "Live, " : "Markets closed, ") + "updated " + timeHM(m.updated_at) + " (" + ago(m.updated_at) + ")";
-      pill.title = "Source: " + m.source + ". Refreshed about every " + m.refresh_minutes + " minutes; this page checks for new data every " + CFG.pollMinutes + " minutes.";
-    } else if (state.mode === "file") {
-      pill.className = "pill idle"; text = "Your file: " + state.fileName;
-    } else if (state.mode === "sample") {
-      pill.className = "pill sim"; text = "Sample data (simulated)";
-    } else {
-      pill.className = "pill idle"; text = "Loading market data…";
-    }
-    pill.appendChild(dot); pill.appendChild(document.createTextNode(text));
-    var ds = $("data-status");
-    ds.textContent = state.mode === "live" && m
-      ? universe().length + " assets tracked from " + (m.simulated ? "simulated prices" : "Yahoo Finance") + ", as of " + fmtDate(m.updated_at.slice(0, 10)) + " " + timeHM(m.updated_at)
-      : state.mode === "file" ? state.fileName + ", " + state.symbols.length + " assets" : state.mode === "sample" ? "Simulated sample, 4 assets" : "";
+      const open = m.assets.some((a) => a.quote && a.quote.market_open && a.type !== "crypto" && a.type !== "fx"), min = Math.round((Date.now() - Date.parse(m.updated_at)) / 60000);
+      if (m.simulated) box.classList.add("sim"); else if (open) box.classList.add("open");
+      const ago = min < 2 ? T("just now") : min < 60 ? T("{n} min ago", { n: min }) : min < 2880 ? T("{n} h ago", { n: Math.round(min / 60) }) : T("{n} days ago", { n: Math.round(min / 1440) });
+      text = T(m.simulated ? "Simulated prices" : open ? "Markets open, prices from {ago}" : "Markets closed, prices from {ago}", { ago }); box.title = T("Source: {source}. Updated several times a day; this page looks for new prices every {n} minutes.", { source: m.source, n: CFG.pollMinutes });
+    } else text = state.mode === "file" ? T("Your file: {name}", { name: state.fileName }) : state.mode === "sample" ? T("Simulated prices") : T("Loading prices…");
+    if (state.mode === "sample") box.classList.add("sim");
+    box.append(el("i"), text);
+  }
+  function renderMarkets() {
+    const m = L.manifest(), box = $("markets"); box.textContent = ""; box.hidden = state.mode !== "live" || !m; if (box.hidden) return;
+    for (const a of m.featured.map(L.asset).filter((x) => x && x.quote).slice(0, 5)) box.append(el("button", { type: "button", class: "market", title: T("Add {name} to the mix", { name: a.name }), onclick: () => addAsset(a.symbol) }, [el("span", { text: a.name }), el("b", { text: money(a.quote.price) }), changeNode(a.quote.change)]));
   }
 
-  function changeNode(ch, cls) {
-    if (ch === null || ch === undefined) return el("span", { class: cls, text: "–" });
-    return el("span", { class: cls + " " + (ch >= 0 ? "up" : "down"), text: (ch >= 0 ? "▲ " : "▼ ") + pct(Math.abs(ch)) });
-  }
-
-  function renderTape() {
-    var m = L.manifest(), tape = $("tape-track");
-    if (state.mode !== "live" || !m) { $("tape").hidden = true; return; }
-    $("tape").hidden = false;
-    tape.textContent = "";
-    var items = m.featured.map(function (s) { return L.asset(s); }).filter(function (a) { return a && a.quote; });
-    for (var copy = 0; copy < 2; copy++) {
-      items.forEach(function (a) {
-        var b = el("button", { type: "button", class: "tape-item", title: "Add " + a.name + " to the portfolio", tabindex: copy ? "-1" : null, "aria-hidden": copy ? "true" : null }, [
-          el("strong", { text: a.name }), el("span", { class: "tape-price", text: money(a.quote.price) }), changeNode(a.quote.change, "chg")
-        ]);
-        b.addEventListener("click", function () { addAsset(a.symbol); });
-        tape.appendChild(b);
-      });
-    }
-    tape.style.animationDuration = Math.max(40, items.length * 5) + "s";
-  }
-
-  function renderQuotes(flash) {
-    var box = $("quotes");
-    if (state.mode !== "live") { box.hidden = true; return; }
-    box.hidden = false; box.textContent = "";
-    var list = state.symbols.slice();
-    if (state.benchmark && list.indexOf(state.benchmark) === -1) list.push(state.benchmark);
-    list.forEach(function (s, i) {
-      var a = L.asset(s); if (!a) return;
-      var q = a.quote || {}, isBench = i >= state.symbols.length;
-      var status = q.market_open === true ? el("span", { class: "mkt open", text: "Open" })
-        : q.market_open === false ? el("span", { class: "mkt", text: "Closed" }) : null;
-      var canvas = el("canvas", { class: "spark", "aria-hidden": "true" });
-      var card = el("article", { class: "quote" + (flash ? " flash" : ""), "aria-label": s + " quote" }, [
-        el("div", { class: "quote-top" }, [
-          el("span", { class: "weight-key", style: "background:" + (isBench ? css("--ink-2") : seriesColor(i)) }),
-          el("strong", { text: s }),
-          a.quality && a.quality.length ? el("span", { class: "tag warn", text: "check", title: a.quality.join("\n") }) : null, status
-        ]),
-        el("div", { class: "quote-name", title: a.name }, [isBench ? el("span", { class: "tag", text: "Benchmark" }) : null, a.name]),
-        el("div", { class: "quote-row" }, [
-          el("span", { class: "quote-price", text: money(q.price) }),
-          el("span", { class: "quote-cur", text: a.currency }),
-          changeNode(q.change, "chg")
-        ]),
-        canvas,
-        el("div", { class: "quote-time", text: q.time ? (q.session && q.session !== new Date().toISOString().slice(0, 10) ? "Last session " + fmtDate(q.session) : "As of " + timeHM(q.time)) : "" })
-      ]);
-      box.appendChild(card);
-      requestAnimationFrame(function () {
-        C.sparkline(canvas, q.spark, q.change >= 0 ? css("--up") : css("--down"), q.prev_close);
-      });
-    });
-  }
-
-  // ---------------------------------------------------------------- charts
-  function benchmarkReturns(res) { return res.report._series.benchmarkReturns; }
-
-  function renderGrowth(res, o) {
-    C.growth(res, { logScale: state.logScale, benchmarkPrices: res.benchmarkPrices, benchmarkName: res.benchmarkName,
-      compare: res.compare, reveal: o && o.reveal, animate: false });
-  }
-  function renderDrawdown(res, o) {
-    var d = res.report.drawdown;
-    $("drawdown-note").textContent = "Worst: " + pct(d.max_drawdown) + " from " + fmtDate(d.peak) + " to " + fmtDate(d.trough) +
-      (d.recovery ? ", recovered on " + fmtDate(d.recovery) + " (" + d.periods_to_recovery + " trading days later)" : ", not recovered yet");
-    C.drawdown(res, { benchmarkReturns: benchmarkReturns(res), benchmarkName: res.benchmarkName, compare: res.compare, reveal: o.reveal });
-  }
-  function renderRolling(res, o) {
-    var r = res.report, s = r._series, k = state.window, br = benchmarkReturns(res);
-    var enough = s.returns.length >= k, empty = enough ? "" : "Not enough data for a " + k + "-day window";
-    var labels = enough ? s.dates.slice(k - 1) : [];
-    var vol = [], sh = [], dash = { borderWidth: 1.5, borderDash: [5, 3] };
-    if (enough) {
-      vol.push(C.lineDataset("Portfolio", E.rollingVolatility(s.returns, k), css("--ink")));
-      sh.push(C.lineDataset("Portfolio", E.rollingSharpe(s.returns, k, r.settings.risk_free), css("--ink")));
-      if (br) {
-        vol.push(C.lineDataset(res.benchmarkName, E.rollingVolatility(br, k), css("--ink-2"), dash));
-        sh.push(C.lineDataset(res.benchmarkName, E.rollingSharpe(br, k, r.settings.risk_free), css("--ink-2"), dash));
-      }
-    }
-    var ro = { reveal: o.reveal };
-    C.rolling("chart-rvol", labels, vol, function (v) { return pct(v, 0); }, empty, null, ro);
-    C.rolling("chart-rsharpe", labels, sh, function (v) { return num(v, 1); }, empty, 0, ro);
-    $("card-rbeta").hidden = !br;
-    if (br) {
-      C.rolling("chart-rbeta", labels, enough ? [C.lineDataset("Beta vs " + res.benchmarkName, E.rollingBeta(s.returns, br, k), css("--ink"))] : [],
-        function (v) { return num(v, 2); }, empty, 1, ro);
+  // -------------------------------------------------- tools of every chart
+  const charts = {}; // id -> Plot | Rows, filled by sections.js too
+  function buildTools() {
+    charts["chart-growth"] = stage;
+    for (const slot of document.querySelectorAll(".tools[data-chart]")) {
+      const id = slot.dataset.chart, block = slot.closest("article"), name = () => { const c = charts[id]; return (c && c.spec && c.spec.title) || (block.querySelector("h3") || {}).textContent.trim(); };
+      const b = (ic, label, fn) => { const n = el("button", { type: "button", class: "iconbtn", "data-t-title": label, "data-t-aria-label": label, onclick: fn }, [icon(ic)]); slot.append(n); return n; };
+      b("table", "Show the numbers", () => openTable(charts[id], name()));
+      b("image", "Download as an image", () => { const c = charts[id]; if (c && c.spec) c.png(name()).then((blob) => F.download(id.replace("chart-", "portfolio-") + ".png", blob)); });
+      const x = b("expand", "Full screen", () => expand(block, x));
     }
   }
-
-  function weightsText(w, assets) { return assets.map(function (a, i) { return a + " " + pct(Array.isArray(w) ? w[i] : w[a], 1); }); }
-
-  function renderFrontier(res, o) {
-    var r = res.report, s = r._series, m = res.opt, assets = res.data.assets;
-    $("frontier-note").textContent = (res.shrinkage !== null ? "Covariance shrunk " + pct(res.shrinkage, 0) + " of the way to the constant-correlation target (Ledoit-Wolf). " : "Sample covariance. ") +
-      "Expected returns are historical means. Click any point to load its weights.";
-    var toPoint = function (p) { return { x: p.volatility, y: p["return"], w: p.weights, sharpe: p.sharpe }; };
-    var frontierPts = cache.frontier.map(toPoint), opt = r.optimal, tangent = opt.max_sharpe;
-    var xs = frontierPts.map(function (p) { return p.x; }).concat(cache.cloud.map(function (p) { return p.volatility; }));
-    var xMin = Math.min.apply(null, xs), xMax = Math.max.apply(null, xs), cmlFrom = Math.max(0, xMin * 0.85);
-    var special = function (key, label, style, radius) {
-      var oo = opt[key], w = assets.map(function (a) { return oo.weights[a]; }), stroked = style === "star";
-      return { type: "scatter", label: label, data: [{ x: oo.volatility, y: oo["return"], w: w, sharpe: oo.sharpe }],
-        pointStyle: style, pointRadius: radius || 8, pointHoverRadius: (radius || 8) + 2, backgroundColor: css("--ink"),
-        borderColor: stroked ? css("--ink") : css("--surface"), borderWidth: stroked ? 2.5 : 2,
-        pointLabels: [label], labelPriority: key === "max_sharpe" ? 4 : 3, order: 0 };
-    };
-    var current = E.portfolioStats(s.target, m.mu, m.cov, s.rfA);
-    var datasets = [
-      { type: "scatter", label: "Random portfolios", data: cache.cloud.map(toPoint), backgroundColor: rgba(css("--ink-3"), 0.3),
-        borderWidth: 0, pointRadius: 2.4, pointHoverRadius: 5, pointStyle: "circle", order: 5 },
-      { type: "line", label: "Efficient frontier", data: frontierPts, borderColor: css("--ink"), backgroundColor: css("--ink"),
-        borderWidth: 2.25, pointRadius: 0, pointHitRadius: 6, pointHoverRadius: 4, pointStyle: "line", order: 2 },
-      { type: "line", label: "Capital market line", data: [{ x: cmlFrom, y: s.rfA + tangent.sharpe * cmlFrom }, { x: xMax, y: s.rfA + tangent.sharpe * xMax }],
-        borderColor: css("--ink-2"), backgroundColor: css("--ink-2"), borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, pointHitRadius: 0, pointStyle: "line", order: 3 }
-    ];
-    assets.forEach(function (a, j) {
-      var w = assets.map(function (_, k) { return k === j ? 1 : 0; }), vol = Math.sqrt(m.cov[j][j]);
-      datasets.push({ type: "scatter", label: a, data: [{ x: vol, y: m.mu[j], w: w, sharpe: (m.mu[j] - s.rfA) / vol }],
-        backgroundColor: seriesColor(j), borderColor: css("--surface"), borderWidth: 2, pointRadius: 6.5, pointHoverRadius: 8,
-        pointStyle: "circle", pointLabels: [a], labelPriority: 1, order: 1 });
-    });
-    datasets.push(special("min_variance", "Min variance", "triangle"));
-    datasets.push(special("max_sharpe", "Max Sharpe", "star", 10));
-    datasets.push(special("risk_parity", "Risk parity", "rectRot"));
-    datasets.push({ type: "scatter", label: "Your portfolio", data: [{ x: current.volatility, y: current["return"], w: s.target, sharpe: current.sharpe }],
-      pointStyle: "circle", pointRadius: 8, pointHoverRadius: 10, backgroundColor: css("--surface"), borderColor: css("--ink"),
-      borderWidth: 3, pointLabels: ["Your portfolio"], labelPriority: 5, order: 0 });
-
-    C.draw("chart-frontier", {
-      type: "scatter",
-      data: { datasets: datasets },
-      options: {
-        responsive: true, maintainAspectRatio: false,
-        animation: { duration: C.reduced ? 0 : 500, easing: "easeOutQuart" },
-        interaction: { mode: "nearest", intersect: false },
-        scales: {
-          x: C.valueAxis(function (v) { return pct(v, 0); }, { type: "linear", title: { display: true, text: "Volatility (annualized)", color: css("--ink-2") } }),
-          y: C.valueAxis(function (v) { return pct(v, 0); }, { title: { display: true, text: "Expected return (annualized mean)", color: css("--ink-2") } })
-        },
-        onClick: function (evt, _, chart) {
-          var hit = chart.getElementsAtEventForMode(evt, "nearest", { intersect: false }, true)[0];
-          if (!hit) return;
-          var pt = chart.data.datasets[hit.datasetIndex].data[hit.index];
-          if (!pt.w) return;
-          var w = {}; assets.forEach(function (a, i) { w[a] = pt.w[i]; });
-          setWeights(w); markPreset(null); compute({ animate: true });
-          toast("Loaded: " + weightsText(pt.w, assets).join(", "));
-        },
-        onHover: function (evt, els) { evt.native.target.style.cursor = els.length ? "pointer" : "default"; },
-        plugins: {
-          legend: C.legend(),
-          tooltip: C.tooltip({ callbacks: {
-            labelPointStyle: function (c) { return { pointStyle: c.dataset.pointStyle, rotation: 0 }; },
-            title: function (it) { return it[0].dataset.label; },
-            label: function (c) { return "Return " + pct(c.raw.y, 1) + ", volatility " + pct(c.raw.x, 1) + ", Sharpe " + num(c.raw.sharpe); },
-            afterBody: function (it) { var w = it[0].raw.w; return w ? weightsText(w, assets) : []; },
-            footer: function (it) { return it[0].raw.w ? "Click to load these weights" : ""; }
-          } })
-        }
-      }
-    }, { animate: o.animate, reveal: false });
+  let expanded = null;
+  function expand(block, button) {
+    if (expanded) { expanded.block.classList.remove("expanded"); document.body.classList.remove("has-expanded"); expanded.button.replaceChildren(icon("expand")); const b = expanded.button, was = expanded.block; expanded = null; b.focus({ preventScroll: true }); if (was === block) return; }
+    block.classList.add("expanded"); document.body.classList.add("has-expanded"); button.replaceChildren(icon("close")); expanded = { block, button };
+  }
+  document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (openButton) { const b = openButton; closePopover(); b.focus(); } else if (expanded && !$("table-dialog").open) expand(expanded.block, expanded.button); });
+  function openTable(chart, title) {
+    if (!chart || !chart.spec) return;
+    const s = chart.spec; let t;
+    if (s.table) t = s.table();
+    else if (s.dates) { const ms = s.marks.filter((m) => m.name && m.y); t = { head: [T("Date"), ...ms.map((m) => m.name)], raw: s.dates.map((d, i) => [d, ...ms.map((m) => m.y[i])]) }; t.rows = t.raw.map((r) => [date(r[0]), ...r.slice(1).map((v) => (s.y.tip || s.y.format)(v))]).reverse(); }
+    else return;
+    const body = $("table-body"), cut = 400; body.textContent = ""; body.append(el("thead", null, [el("tr", null, t.head.map((h) => el("th", { scope: "col", text: h })))]), el("tbody", null, t.rows.slice(0, cut).map((r) => el("tr", null, r.map((c, i) => el(i ? "td" : "th", { text: c === null ? "" : c }))))));
+    if (t.rows.length > cut) body.append(el("caption", { text: T("The latest {n} rows of {total}. The CSV has them all.", { n: cut, total: F.count(t.rows.length) }) }));
+    $("table-title").textContent = title; $("table-csv").onclick = () => F.download("portfolio-data.csv", [t.head, ...(t.raw || t.rows)].map((r) => r.map((c) => (/[",\n]/.test(String(c)) ? '"' + String(c).replace(/"/g, '""') + '"' : c === null || c === undefined ? "" : c)).join(",")).join("\n"), "text/csv"); $("table-dialog").showModal();
   }
 
-  function renderOptimalTable(res) {
-    var r = res.report, s = r._series, m = res.opt, assets = res.data.assets, t = $("optimal-table");
-    t.textContent = "";
-    var head = el("tr", null, [el("th", { scope: "col", text: "Portfolio" }), el("th", { scope: "col", text: "Return" }),
-      el("th", { scope: "col", text: "Volatility" }), el("th", { scope: "col", text: "Sharpe" })]);
-    assets.forEach(function (a, i) { head.appendChild(el("th", { scope: "col" }, [el("span", { class: "col-key", style: "background:" + seriesColor(i) }), a])); });
-    head.appendChild(el("th", { scope: "col", text: "" }));
-    t.appendChild(el("thead", null, [head]));
-    var rows = [
-      ["circle", "Your portfolio", s.target, null],
-      ["", "Equal weight", assets.map(function () { return 1 / assets.length; }), "equal_weight"],
-      ["triangle", "Min variance", assets.map(function (a) { return r.optimal.min_variance.weights[a]; }), "min_variance"],
-      ["star", "Max Sharpe", assets.map(function (a) { return r.optimal.max_sharpe.weights[a]; }), "max_sharpe"],
-      ["diamond", "Risk parity", assets.map(function (a) { return r.optimal.risk_parity.weights[a]; }), "risk_parity"]
-    ];
-    var body = el("tbody");
-    rows.forEach(function (row) {
-      var st = E.portfolioStats(row[2], m.mu, m.cov, s.rfA);
-      var name = el("th", { scope: "row" }, [el("span", { class: "shape " + row[0], style: row[0] ? null : "opacity:0" }), row[1]]);
-      if (row[3]) name.appendChild(infoButton(row[3]));
-      var tr = el("tr", null, [name, el("td", { text: pct(st["return"], 1) }), el("td", { text: pct(st.volatility, 1) }), el("td", { text: num(st.sharpe) })]);
-      row[2].forEach(function (w) { tr.appendChild(el("td", { text: pct(w, 1) })); });
-      var cell = el("td");
-      if (row[3]) {
-        var btn = el("button", { type: "button", class: "ghost", text: "Load" });
-        btn.addEventListener("click", function () {
-          var w = {}; assets.forEach(function (a, i) { w[a] = row[2][i]; });
-          setWeights(w); markPreset(row[3]); compute({ animate: true }); toast("Loaded " + PRESET_NAMES[row[3]] + " weights");
-        });
-        cell.appendChild(btn);
-      }
-      tr.appendChild(cell); body.appendChild(tr);
-    });
-    t.appendChild(body);
-    t.appendChild(el("caption", { text: "Return and volatility are annualized from daily data (arithmetic mean). Sharpe as with daily rebalancing; it matches the historical Sharpe ratio of that portfolio." }));
+  // ------------------------------------------------------------- controls
+  function applyTheme(t) { document.documentElement.dataset.theme = t; document.querySelector('meta[name="theme-color"]').content = "#0c1a2e"; }
+  function translated() { // after a language change
+    for (const b of $("langs").children) b.setAttribute("aria-pressed", String(b.dataset.lang === I.lang()));
+    I.applyStatic(); for (const b of document.querySelectorAll("[data-years]")) { const n = +b.dataset.years; b.textContent = n === 1 ? T("1 year") : T("{n} years", { n }); }
+    fillInfo(); renderMethodology(); closePopover(); if (noticeKey) $("notice").textContent = T(noticeKey); S.translated();
   }
-
-  function renderRisk(res, o) {
-    var r = res.report, assets = res.data.assets;
-    $("dr-note").textContent = "Portfolio volatility " + pct(r.risk.volatility, 1) + ", diversification ratio " + num(r.risk.diversification_ratio);
-    var lg = C.legend(); lg.labels.pointStyle = "rect";
-    C.draw("chart-risk", {
-      type: "bar",
-      data: { labels: assets, datasets: [
-        { label: "Weight", data: assets.map(function (a) { return r.weights[a]; }), backgroundColor: css("--s1"), borderRadius: 4, borderSkipped: "start", barPercentage: 0.85, categoryPercentage: 0.7 },
-        { label: "Share of risk", data: assets.map(function (a) { return r.risk.percent[a]; }), backgroundColor: css("--s2"), borderRadius: 4, borderSkipped: "start", barPercentage: 0.85, categoryPercentage: 0.7 }
-      ] },
-      options: {
-        indexAxis: "y", responsive: true, maintainAspectRatio: false,
-        animation: { duration: C.reduced ? 0 : 600, easing: "easeOutQuart" },
-        interaction: { mode: "index", axis: "y", intersect: false },
-        scales: { x: C.valueAxis(function (v) { return pct(v, 0); }), y: { grid: { display: false }, border: { color: css("--axis") }, ticks: { color: css("--ink") } } },
-        plugins: { legend: lg, tooltip: C.tooltip({ callbacks: {
-          labelPointStyle: function () { return { pointStyle: "rect", rotation: 0 }; },
-          label: function (c) { return pct(c.raw, 1) + "  " + c.dataset.label; } } }) }
-      }
-    }, { animate: o.animate });
+  function setLang(code) {
+    F.store.set("pa-lang", code);
+    I.set(code).then(() => { translated(); renderStatus(); renderMarkets(); buildBenchmark(); if (state.symbols.length) buildWeights(); if (last) render("none"); else applyLoading(); writeHash(); });
   }
-
-  function renderDistribution(res, o) {
-    var r = res.report, x = r._series.returns, sm = r.summary.Portfolio, lv = Math.round(r.settings.var_level * 100) + "%";
-    var bins = Math.min(60, Math.max(15, Math.round(Math.sqrt(x.length) * 1.2)));
-    var h = E.histogram(x, bins), mu = E.mean(x), sd = E.std(x);
-    var normal = h.centers.map(function (c) { return x.length * h.width * E.normPdf((c - mu) / sd) / sd; });
-    var pos = function (v) { return (v - h.lo) / h.width - 0.5; };
-    C.draw("chart-dist", {
-      type: "bar",
-      data: { labels: h.centers, datasets: [
-        { type: "line", label: "Normal, same mean and volatility", data: normal, borderColor: css("--ink-2"), borderDash: [4, 3], borderWidth: 1.5, pointRadius: 0, pointStyle: "line", order: 0 },
-        { type: "bar", label: "Days", data: h.counts, backgroundColor: h.centers.map(function (c) { return c < -sm.var_historical ? rgba(css("--s8"), 0.85) : rgba(css("--s1"), 0.75); }),
-          borderColor: css("--surface"), borderWidth: { left: 1, right: 1 }, barPercentage: 1, categoryPercentage: 1, pointStyle: "rect", order: 1 }
-      ] },
-      options: {
-        responsive: true, maintainAspectRatio: false,
-        animation: { duration: C.reduced ? 0 : 600, easing: "easeOutQuart" },
-        interaction: { mode: "index", intersect: false },
-        scales: {
-          x: { grid: { display: false }, border: { color: css("--axis") }, ticks: { color: css("--ink-2"), maxTicksLimit: 7, maxRotation: 0, callback: function (v) { return pct(h.centers[v], 1); } } },
-          y: C.valueAxis(function (v) { return v; })
-        },
-        plugins: {
-          legend: C.legend(),
-          vlines: { lines: [
-            { value: pos(-sm.var_historical), label: "VaR " + lv + " " + pct(-sm.var_historical) },
-            { value: pos(-sm.cvar_historical), label: "CVaR " + pct(-sm.cvar_historical), dash: [5, 3] }
-          ] },
-          tooltip: C.tooltip({ callbacks: {
-            title: function (it) { var c = h.centers[it[0].dataIndex]; return "Daily return " + pct(c - h.width / 2, 2) + " to " + pct(c + h.width / 2, 2); },
-            label: function (c) { return c.dataset.type === "line" ? num(c.raw, 1) + "  expected if normal" : c.raw + "  days"; }
-          } })
-        }
-      }
-    }, { animate: o.animate });
+  function applyLoading() { $("hero-sentence").textContent = T("Loading prices…"); }
+  function syncControls() {
+    $("rebalance").value = state.rebalance; $("rf").value = Math.round(state.rf * 1e4) / 100; $("var-level").value = String(state.level); $("window").value = String(state.window); $("max-weight").value = Math.round(state.cap * 100);
+    $("base-currency").value = state.base || "local"; $("estimator").value = state.estimator; $("log-scale").checked = state.log;
   }
-
-  function renderMonteCarlo(res, o) {
-    var r = res.report, amt = state.mc.amount;
-    var mc = E.monteCarlo(r._series.returns, { years: state.mc.years, paths: 1000, block: state.mc.block, stride: 5, seed: 11 });
-    var series = function (q) { return mc.bands[q].map(function (v, i) { return { x: mc.years[i], y: v * amt }; }); };
-    var n = mc.years.length - 1;
-    $("mc-note").textContent = "After " + state.mc.years + (state.mc.years === 1 ? " year" : " years") + ": median " + compact(mc.bands[50][n] * amt) +
-      ". 90% of paths end between " + compact(mc.bands[5][n] * amt) + " and " + compact(mc.bands[95][n] * amt) +
-      "; " + pct(mc.prob_loss, 1) + " end below the amount invested.";
-    var hidden = { borderColor: "transparent", pointRadius: 0, fill: false, borderWidth: 0, pointStyle: "rect" };
-    var lg = C.legend(); lg.labels.filter = function (item) { return item.text.indexOf("percentile") === -1 || item.text.indexOf("–") > -1; };
-    C.draw("chart-mc", {
-      type: "line",
-      data: { datasets: [
-        Object.assign({ label: "5th percentile", data: series(5) }, hidden),
-        { label: "5th–95th percentile", data: series(95), borderColor: "transparent", backgroundColor: rgba(css("--ink"), 0.09), pointRadius: 0, pointStyle: "rect", fill: "-1", borderWidth: 0 },
-        Object.assign({ label: "25th percentile", data: series(25) }, hidden),
-        { label: "25th–75th percentile", data: series(75), borderColor: "transparent", backgroundColor: rgba(css("--ink"), 0.18), pointRadius: 0, pointStyle: "rect", fill: "-1", borderWidth: 0 },
-        C.lineDataset("Median", series(50), css("--ink"), { borderWidth: 2.25 }),
-        C.lineDataset("Amount invested", [{ x: 0, y: amt }, { x: state.mc.years, y: amt }], css("--ink-2"), { borderWidth: 1.25, borderDash: [4, 4], pointHitRadius: 0 })
-      ] },
-      options: {
-        responsive: true, maintainAspectRatio: false, animation: false,
-        interaction: { mode: "index", intersect: false },
-        scales: {
-          x: { type: "linear", min: 0, max: state.mc.years, grid: { display: false }, border: { color: css("--axis") },
-            ticks: { color: css("--ink-2"), stepSize: state.mc.years > 5 ? 2 : 1, callback: function (v) { return v === 0 ? "Today" : "Year " + v; } } },
-          y: C.valueAxis(function (v) { return compact(v); })
-        },
-        plugins: {
-          legend: lg,
-          tooltip: C.tooltip({
-            filter: function (c) { return c.dataset.label !== "Amount invested"; },
-            itemSort: function (a, b) { return b.raw.y - a.raw.y; },
-            callbacks: {
-              title: function (it) { var y = it[0].raw.x; return y < 0.01 ? "Today" : "After " + y.toFixed(1) + " years"; },
-              label: function (c) {
-                var lab = c.dataset.label, name = lab.indexOf("–") > -1 ? (lab.indexOf("95") > -1 ? "95th percentile" : "75th percentile") : lab;
-                return money(c.raw.y) + "  " + name;
-              }
-            }
-          })
-        }
-      }
-    }, { reveal: o.reveal || o.animate, revealMs: 800 });
-  }
-
-  function staggerCells(table, on) {
-    if (!on || C.reduced) return;
-    table.classList.remove("cells-in"); void table.offsetWidth; table.classList.add("cells-in");
-  }
-
-  function renderMonthly(res, o) {
-    var table = $("monthly-table"), monthly = res.report.monthly;
-    table.textContent = "";
-    var vals = [], yearVals = [];
-    Object.keys(monthly).forEach(function (y) {
-      for (var m = 1; m <= 12; m++) if (monthly[y][m] !== null) vals.push(Math.abs(monthly[y][m]));
-      yearVals.push(Math.abs(monthly[y].Year));
-    });
-    var scale = Math.max(0.01, E.quantile(vals, 0.95)), yScale = Math.max(0.01, Math.max.apply(null, yearVals));
-    var head = el("tr", null, [el("th", { scope: "col", text: "Year" })]);
-    MONTHS.forEach(function (m) { head.appendChild(el("th", { scope: "col", text: m })); });
-    head.appendChild(el("th", { scope: "col", text: "Year" }));
-    table.appendChild(el("thead", null, [head]));
-    var body = el("tbody"), k = 0;
-    Object.keys(monthly).forEach(function (y) {
-      var tr = el("tr", null, [el("th", { scope: "row", text: y })]);
-      for (var m = 1; m <= 12; m++) {
-        var v = monthly[y][m];
-        if (v === null) { tr.appendChild(el("td", { class: "empty" })); continue; }
-        var bg = divergingColor(v, scale);
-        tr.appendChild(el("td", { text: pct(v, 1), title: MONTHS[m - 1] + " " + y + ": " + pct(v, 2), style: "background:" + bg + ";color:" + textOn(bg) + ";--i:" + (k++) }));
-      }
-      var yb = divergingColor(monthly[y].Year, yScale);
-      tr.appendChild(el("td", { text: pct(monthly[y].Year, 1), title: y + ": " + pct(monthly[y].Year, 2), style: "background:" + yb + ";color:" + textOn(yb) + ";font-weight:650;--i:" + (k++) }));
-      body.appendChild(tr);
-    });
-    table.appendChild(body);
-    staggerCells(table, o.reveal);
-  }
-
-  var METRIC_ROWS = [
-    ["Return", [["cagr", "CAGR", pct], ["total_return", "Total return", pct], ["best_period", "Best day", pct], ["hit_rate", "Positive days", function (v) { return pct(v, 1); }]]],
-    ["Risk", [["volatility", "Volatility", pct], ["max_drawdown", "Max drawdown", pct], ["var_historical", "VaR, historical", pct],
-      ["cvar_historical", "CVaR, historical", pct], ["var_gaussian", "VaR, Gaussian", pct], ["var_cornish_fisher", "VaR, Cornish-Fisher", pct],
-      ["worst_period", "Worst day", pct], ["skewness", "Skewness", num], ["excess_kurtosis", "Excess kurtosis", num]]],
-    ["Risk-adjusted", [["sharpe", "Sharpe ratio", num], ["sortino", "Sortino ratio", num], ["calmar", "Calmar ratio", num]]]
-  ];
-  function renderMetrics(res) {
-    var t = $("metrics-table"), r = res.report, cols = ["Portfolio"].concat(res.data.assets);
-    t.textContent = "";
-    var head = el("tr", null, [el("th", { scope: "col", text: "Metric" })]);
-    cols.forEach(function (c, i) {
-      head.appendChild(el("th", { scope: "col", class: i === 0 ? "portfolio" : "" }, [
-        el("span", { class: "col-key", style: "background:" + (i === 0 ? css("--ink") : seriesColor(i - 1)) }), c]));
-    });
-    t.appendChild(el("thead", null, [head]));
-    var body = el("tbody"), lv = " (" + Math.round(r.settings.var_level * 100) + "%, 1 day)";
-    METRIC_ROWS.forEach(function (group) {
-      body.appendChild(el("tr", { class: "group" }, [el("th", { scope: "rowgroup", colspan: String(cols.length + 1), text: group[0] })]));
-      group[1].forEach(function (row) {
-        var label = row[1] + (row[0].indexOf("var") === 0 ? lv : "");
-        var tr = el("tr", null, [el("th", { scope: "row" }, [el("span", { class: "row-label" }, [label, infoButton(row[0])])])]);
-        cols.forEach(function (c, i) { tr.appendChild(el("td", { class: i === 0 ? "portfolio" : "", text: row[2](r.summary[c][row[0]]) })); });
-        body.appendChild(tr);
-      });
-    });
-    t.appendChild(body);
-  }
-
-  function renderCorrelation(res, o) {
-    var t = $("corr-table"), corr = res.report.correlation, assets = res.data.assets;
-    t.textContent = "";
-    var head = el("tr", null, [el("th", { scope: "col", text: "" })]);
-    assets.forEach(function (a) { head.appendChild(el("th", { scope: "col", text: a })); });
-    t.appendChild(el("thead", null, [head]));
-    var body = el("tbody"), k = 0;
-    assets.forEach(function (a) {
-      var tr = el("tr", null, [el("th", { scope: "row", text: a })]);
-      assets.forEach(function (b) {
-        var v = corr[a][b], bg = divergingColor(v, 1);
-        tr.appendChild(el("td", { text: num(v), title: a + " / " + b + ": " + num(v, 3), style: "background:" + bg + ";color:" + textOn(bg) + ";--i:" + (k++) }));
-      });
-      body.appendChild(tr);
-    });
-    t.appendChild(body);
-    staggerCells(t, o.reveal);
-  }
-
   function renderMethodology() {
-    var box = $("methodology-list"), groups = {};
-    Object.keys(INFO).forEach(function (k) { (groups[INFO[k].group] = groups[INFO[k].group] || []).push(INFO[k]); });
-    Object.keys(groups).forEach(function (g) {
-      var dl = el("dl");
-      groups[g].forEach(function (item) {
-        dl.appendChild(el("div", { class: "method-item" }, [
-          el("dt", { text: item.title }),
-          el("dd", null, [item.what + " ", el("span", { class: "formula", text: item.formula }), item.read])
-        ]));
-      });
-      box.appendChild(el("section", { class: "method-group" }, [el("h3", { text: g }), dl]));
-    });
+    const box = $("methodology-list"), groups = {}; box.textContent = "";
+    for (const k of Object.keys(window.PA_INFO)) { const it = info(k); (groups[it.group] = groups[it.group] || []).push(it); }
+    for (const g of Object.keys(groups)) box.append(el("section", { class: "method-group" }, [el("h4", { text: T(g) }), el("dl", null, groups[g].map((it) => el("div", { class: "method-item" }, [el("dt", { text: it.title }), el("dd", null, [it.what, el("span", { class: "formula", text: it.formula }), it.read])])))]));
   }
+  function bindControls() {
+    const on = (id, fn, evt = "change") => $(id).addEventListener(evt, () => fn($(id).value, $(id)));
+    for (const b of $("langs").children) b.addEventListener("click", () => setLang(b.dataset.lang));
+    $("repo-link").href = CFG.repoUrl;
+    $("theme-toggle").addEventListener("click", () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; applyTheme(t); F.store.set("pa-theme", t); Kit.refreshAll(); if (last) S.render(state.tab, last, "none"); });
+    on("base-currency", (v) => { state.base = v === "local" ? null : v; loadDataset("morph"); });
+    on("benchmark", (v) => { state.benchmark = v; if (state.mode === "live") loadDataset("morph"); else compute("morph"); });
+    on("rebalance", (v) => { state.rebalance = v; compute("morph"); });
+    on("rf", (v) => { state.rf = Math.max(-0.05, Math.min(0.2, (Number(v) || 0) / 100)); compute("morph"); });
+    on("var-level", (v) => { state.level = Number(v); compute("morph"); });
+    on("window", (v) => { state.window = Number(v); compute("morph"); });
+    on("estimator", (v) => { state.estimator = v; compute("morph"); });
+    on("max-weight", (v, n) => { const min = Math.ceil(100 / state.symbols.length); state.cap = Math.max(min, Math.min(100, Number(v) || 100)) / 100; n.value = Math.round(state.cap * 100); compute("morph"); });
+    for (const b of $("stage-view").children) b.addEventListener("click", () => { state.view = b.dataset.view; renderStage("morph"); writeHash(); });
+    $("log-scale").addEventListener("change", (e) => { state.log = e.target.checked; renderStage("morph"); });
+    $("play").addEventListener("click", togglePlay);
+    for (const b of $("period-presets").children) b.addEventListener("click", () => setPeriod(b.dataset.period));
+    for (const id of ["start", "end"]) $(id).addEventListener("change", () => { if (!$(id).value || !dataset) return; remember(); state.period = "custom"; state.start = $("start").value; state.end = $("end").value; if (state.start >= state.end) { if (id === "start") state.end = dataset.data.dates[dataset.data.dates.length - 1]; else state.start = dataset.data.dates[0]; } compute("morph"); });
+    $("period-back").addEventListener("click", () => { const p = periodHistory.pop(); if (!p) return; Object.assign(state, p); settled = null; compute("morph"); });
+    for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => { if (!last) return; const k = b.dataset.preset, n = state.symbols.length; const w = k === "equal_weight" ? Object.fromEntries(state.symbols.map((s) => [s, 1 / n])) : last.report.optimal[k].weights; markPreset(k); setWeights(w, T("Loaded: {name}", { name: b.textContent })); });
+    $("pin-portfolio").addEventListener("click", () => { state.compare = Object.fromEntries(state.symbols.map((s) => [s, state.weights[s]])); toast(T("Pinned. Change the weights and both mixes stay on the chart.")); loadDataset("morph"); });
+    $("unpin-portfolio").addEventListener("click", () => { state.compare = null; loadDataset("morph"); });
+    for (const b of document.querySelectorAll("#tabs [role=tab]")) { b.addEventListener("click", () => showTab(b.dataset.tab)); b.addEventListener("keydown", (e) => { const i = TABS.indexOf(b.dataset.tab), k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key]; if (k === undefined) return; e.preventDefault(); const t = TABS[(k + TABS.length) % TABS.length]; showTab(t); $("tabbtn-" + t).focus(); }); }
+    $("share").addEventListener("click", () => { writeHash(); const url = location.href + "&l=" + I.lang(); if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast(T("Link copied. It opens this mix, with these dates and settings.")), () => toast(url)); else toast(url); });
+    $("table-close").addEventListener("click", () => $("table-dialog").close()); $("table-dialog").addEventListener("click", (e) => { if (e.target === $("table-dialog")) $("table-dialog").close(); });
+    $("file-input").addEventListener("change", (e) => { const file = e.target.files[0]; if (!file) return; file.text().then((text) => { useFileData(E.parseCSV(text), file.name, "file"); $("notice").hidden = true; $("dev-banner").hidden = true; toast(T("Loaded: {name}", { name: file.name })); }).catch(showError); e.target.value = ""; });
+    $("back-live").addEventListener("click", () => location.reload());
+    $("download-sample").addEventListener("click", () => F.download("sample_prices.csv", window.PA_SAMPLE_CSV, "text/csv"));
+    $("print-report").addEventListener("click", printReport);
+    $("export-json").addEventListener("click", () => { if (!last) return; const r = Object.assign({}, last.report); delete r._series; r.data = { mode: state.mode, base_currency: dataset.base || "local", source: state.mode === "live" ? L.manifest().source : state.fileName, updated_at: state.mode === "live" ? L.manifest().updated_at : null }; F.download("portfolio-report.json", JSON.stringify(r, null, 2), "application/json"); });
+    $("export-csv").addEventListener("click", () => { if (!last) return; const s = last.report._series, w = E.wealth(s.returns), dd = E.drawdownSeries(s.returns); F.download("portfolio-series.csv", ["date,portfolio_value,drawdown,daily_return", last.data.dates[0] + ",1,0,", ...s.dates.map((d, i) => [d, w[i + 1], dd[i + 1], s.returns[i]].join(","))].join("\n"), "text/csv"); });
+    buildSearch();
+  }
+  /* The PDF report: white paper, three tabs, charts drawn at the width of the page. The browser
+     needs a moment to show the new drawings, so the page is prepared before calling print(). */
+  const PRINTED = ["overview", "risk", "stress"]; let screenTheme = null;
+  function printReport() {
+    if (!last || screenTheme) return; screenTheme = document.documentElement.dataset.theme;
+    if (expanded) expand(expanded.block, expanded.button);
+    applyTheme("light"); document.body.classList.add("printing");
+    for (const t of PRINTED) { const n = $("tab-" + t); n.dataset.print = ""; n.hidden = false; S.render(t, last, "none"); }
+    Kit.refreshAll(); setTimeout(() => window.print(), 400);
+  }
+  addEventListener("afterprint", () => {
+    if (!screenTheme) return; applyTheme(screenTheme); screenTheme = null; document.body.classList.remove("printing");
+    for (const t of PRINTED) delete $("tab-" + t).dataset.print; showTab(state.tab, true); Kit.refreshAll(); renderTab(state.tab, "none");
+  });
+  document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") { e.preventDefault(); printReport(); } });
 
+  // a link to another mix pasted while the page is open
+  addEventListener("hashchange", () => { if (/^#(p|b|c|r)=/.test(location.hash)) location.reload(); });
+
+  /* What the tabs may use. */
+  const A = {
+    state, charts, infoButton, fillInfo, toast, nav, showDates, setWeights, loadWeights, markPreset, compute, renderStage, assetColor, assetDash, frontier, writeHash, isPriceIndex, addAsset, buildWeights,
+    loadDataset, universe, activeWeights, get dataset() { return dataset; }, get last() { return last; }, rerender: (how) => renderTab(state.tab, how || "morph")
+  };
   start();
 })();

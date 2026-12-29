@@ -1,440 +1,351 @@
 /*
- * Portfolio Analyzer - the tabs built on models.js: VaR model tests, Black-Litterman,
- * out-of-sample backtest, stress tests, factor regression and holdings.
- * Each renderer receives `A` (helpers and state from app.js) and `res` (the
- * current analysis). Heavy results are cached by their inputs, so switching
- * tabs does not recompute them.
+ * The tabs under the first screen. render(tab, res, how) draws one tab from the
+ * current analysis `res`; how is "reveal", "morph" or "none" (see kit.js).
+ * Heavy results are kept until one of their inputs changes.
  */
 (function () {
   "use strict";
-  var E = window.PAEngine, M = window.PAModels, C = window.PACharts, L = window.PALive;
-  var memo = {};
-  function cached(name, key, fn) {
-    if (memo[name] && memo[name].key === key) return memo[name].value;
-    var value = fn();
-    memo[name] = { key: key, value: value };
-    return value;
+  const E = window.PAEngine, M = window.PAModels, L = window.PALive, F = window.PAF, Kit = window.PAKit, I = window.PAI18n;
+  const { $, el, pct, num, signed, money, date } = F, T = I.T;
+  let A, C;
+  const memo = {};
+  function cached(name, key, fn) { if (!memo[name] || memo[name].key !== key) memo[name] = { key, value: fn() }; return memo[name].value; }
+  const tone = (v, d = 1) => { const r = Math.round(v * 10 ** (d + 2)); return r > 0 ? "pos" : r < 0 ? "neg" : ""; };
+  const key = (c) => el("i", { class: "key", style: `--c:var(${c})` });
+  const td = (text, cls) => el("td", { text, class: cls || null });
+  const note = (id, text) => { $(id).textContent = text; };
+  function table(id, head, rows, caption) {
+    const t = $(id); t.textContent = "";
+    t.append(el("thead", null, [el("tr", null, head.map((h) => el("th", { scope: "col", class: h instanceof Node ? h.className : null }, [].concat(h))))]), el("tbody", null, rows));
+    if (caption) t.append(el("caption", { text: caption })); return t;
   }
+  const weightKey = () => A.state.symbols.map((s) => s + A.state.weights[s]).join() + A.state.rebalance + A.dataset.base + A.dataset.data.dates.length + A.dataset.data.dates[A.dataset.data.dates.length - 1];
+  const mixText = (w, assets) => assets.map((a, i) => [w[i], a]).filter((x) => x[0] > 0.005).sort((x, y) => y[0] - x[0]).map((x) => pct(x[0], 0) + " " + x[1]).join(", ");
+  const level = () => Math.round(A.state.level * 100);
 
-  // ---------------------------------------------------------------- helpers
-  function table(A, id, head, rows, caption) {
-    var t = A.$(id), el = A.el;
-    t.textContent = "";
-    t.appendChild(el("thead", null, [el("tr", null, head.map(function (h) { return el("th", { scope: "col" }, Array.isArray(h) ? h : [h]); }))]));
-    var tb = el("tbody");
-    rows.forEach(function (r) { tb.appendChild(r); });
-    t.appendChild(tb);
-    if (caption) t.appendChild(el("caption", { text: caption }));
-    return t;
-  }
-  function signed(A, v, digits) {
-    if (v === null || v === undefined || v !== v) return "n/a";
-    digits = digits === undefined ? 1 : digits;
-    var f = Math.pow(10, digits + 2), r = Math.round(v * f) / f;   // no "-0.0%"
-    return (r > 0 ? "+" : r < 0 ? A.MINUS : "") + A.pct(Math.abs(r), digits);
-  }
-  function signClass(v) { return v > 0 ? "num-pos" : v < 0 ? "num-neg" : ""; }
-  function fullWeights(A) {
-    var w = {}, any = false;
-    A.state.symbols.forEach(function (s) { w[s] = A.state.weights[s]; if (w[s] > 0) any = true; });
-    if (!any) A.state.symbols.forEach(function (s) { w[s] = 1; });
-    return w;
-  }
-  function weightKey(A) { return A.state.symbols.map(function (s) { return s + ":" + A.state.weights[s]; }).join(","); }
-  function monthAxis(A) {
-    var ax = C.dateAxis();
-    ax.ticks.callback = function (v) { return C.fmtMonth(this.getLabelForValue(v)); };
-    return ax;
-  }
-  function emptyChart(id) { var ch = C.charts[id]; if (ch) { ch.destroy(); delete C.charts[id]; } }
-  function setNote(A, id, text) { A.$(id).textContent = text; }
-
-  /* Portfolio returns on the whole dataset (all dates), with the analysis window's position in it. */
-  function fullReturns(A, res) {
-    var full = A.dataset.data, target = E.normalizeWeights(fullWeights(A), full.assets);
-    var key = [full.dates[0], full.dates.length, weightKey(A), A.state.rebalance, A.dataset.base].join("|");
-    var sim = cached("fullReturns", key, function () { return E.simulate(full, target, A.state.rebalance); });
-    return { returns: sim.returns, dates: sim.dates, start: res.range[0], end: res.range[1] };
-  }
-
-  // ----------------------------------------------------- VaR model backtest
-  function riskModels(A, res, o) {
-    var fr = fullReturns(A, res), level = A.state.level;
-    var r = fr.returns.slice(0, fr.end), dates = fr.dates.slice(0, fr.end);
-    var key = [r.length, r[r.length - 1], fr.start, level, weightKey(A)].join("|");
-    var bt;
-    try {
-      bt = cached("varbt", key, function () { return M.varBacktest(r, level, fr.start, 250, 500, 250); });
-    } catch (err) {
-      setNote(A, "var-note", err.message + " Pick a longer period or assets with a longer history.");
-      A.$("var-table").textContent = ""; emptyChart("chart-var");
-      return;
+  // -------------------------------------------------------------- overview
+  function overview(res) {
+    // pinned mix
+    const c = res.compare; $("compare-block").hidden = !c;
+    if (c) {
+      note("compare-note", T("Pinned: {mix}.", { mix: mixText(c.weights, c.assets) }));
+      const p = res.report.summary.Portfolio, rows = [[T("Return a year"), "cagr", 1, 2], [T("Volatility"), "volatility", -1, 2], [T("Sharpe ratio"), "sharpe", 1, 0], [T("Worst fall"), "max_drawdown", 1, 2], ["VaR " + level() + "%", "var_historical", -1, 2]];
+      table("compare-table", ["", T("Current"), T("Pinned"), T("Difference")], rows.map(([name, k, good, isPct]) => { const a = p[k], b = c.summary[k], d = a - b; return el("tr", null, [el("th", { scope: "row", text: name }), td(isPct ? pct(a) : num(a)), td(isPct ? pct(b) : num(b)), td(isPct ? signed(d, 2) : F.signedNum(d), Math.abs(d) < 5e-5 ? "muted" : d * good > 0 ? "pos" : "neg")]); }));
     }
-    var model = A.$("var-model").value, first = bt.first_index, g = bt.garch;
-    var labels = dates.slice(first), ret = r.slice(first), line = bt.forecasts[model].slice(first).map(function (v) { return -v; });
-    var hits = ret.map(function (v, i) { return v < line[i] ? v : null; });
-    setNote(A, "var-note", "From " + A.fmtDate(labels[0]) + " to " + A.fmtDate(labels[labels.length - 1]) + " (" + bt.days.toLocaleString("en-US") +
-      " days). Each model forecasts tomorrow's " + Math.round(level * 100) + "% VaR from data up to today's close; a breach is a day when the loss was larger." +
-      (g ? " GARCH(1,1) now: alpha " + A.num(g.alpha, 3) + ", beta " + A.num(g.beta, 3) + ", persistence " + A.num(g.persistence, 3) +
-        ", long-run volatility " + A.pct(g.long_run_vol, 1) + "." : "") +
-      (fr.start < first ? " The test starts later than the period because the models need two years of data first." : ""));
-    C.draw("chart-var", {
-      type: "bar",
-      data: { labels: labels, datasets: [
-        { type: "line", label: M.MODEL_NAMES[model] + " VaR", data: line, borderColor: A.css("--ink"), backgroundColor: A.css("--ink"), borderWidth: 1.5, pointRadius: 0, order: 1 },
-        { type: "line", label: "Breach", data: hits, showLine: false, pointRadius: 3, pointHoverRadius: 5, pointBackgroundColor: A.css("--down"), pointBorderColor: A.css("--surface"), pointBorderWidth: 1, borderColor: A.css("--down"), backgroundColor: A.css("--down"), order: 0 },
-        { label: "Daily return", data: ret, backgroundColor: A.css("--axis"), borderWidth: 0, barPercentage: 1, categoryPercentage: 1, order: 2 }
-      ] },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { x: C.dateAxis(), y: C.valueAxis(function (v) { return A.pct(v, 0); }) },
-        plugins: { legend: C.legend(), tooltip: C.tooltip({ callbacks: {
-          title: function (it) { return A.fmtDate(it[0].label); },
-          label: function (c) { return c.raw === null ? null : A.pct(c.raw, 2) + "  " + c.dataset.label; } } }) }
-      }
-    }, { reveal: o.reveal });
-    var rows = M.MODELS.map(function (m) {
-      var x = bt.models[m], el = A.el;
-      return el("tr", { class: m === model ? "highlight" : null }, [
-        el("th", { scope: "row", text: x.name }),
-        el("td", { text: x.breaches + " / " + A.num(x.expected, 1) }),
-        el("td", { text: A.pct(x.rate, 2) }),
-        el("td", { text: A.num(x.kupiec_p, 3) }),
-        el("td", { text: A.num(x.christoffersen_p, 3) }),
-        el("td", null, [el("span", { class: "zone " + x.zone, text: x.zone[0].toUpperCase() + x.zone.slice(1) })]),
-        el("td", { text: A.pct(bt.next[m], 2) })
-      ]);
-    });
-    table(A, "var-table", ["Model", "Breaches / expected", "Breach rate", "Kupiec p-value", "Christoffersen p-value", "Basel zone", "VaR for tomorrow"], rows,
-      "p-values below 0.05 reject the model: Kupiec tests the number of breaches, Christoffersen whether they come in clusters. Zones follow the Basel traffic light on a binomial test.");
+    monthly(res); falls(res);
+  }
+  function heat(v, scale) { const t = Math.max(-1, Math.min(1, v / scale)), root = document.documentElement, mid = F.cssVar(root, "--div-mid"), bg = F.mix(mid, F.cssVar(root, t < 0 ? "--div-neg" : "--div-pos"), Math.abs(t)); return `--c:${bg};--t:${F.inkOn(bg)}`; }
+  const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  function monthly(res) {
+    const mo = res.report.monthly, years = Object.keys(mo), vals = []; for (const y of years) for (let m = 1; m <= 12; m++) if (mo[y][m] !== null) vals.push(Math.abs(mo[y][m]));
+    const scale = Math.max(0.01, E.quantile(vals, 0.95)), ys = Math.max(0.01, ...years.map((y) => Math.abs(mo[y].Year))), t = $("monthly-table"); t.textContent = "";
+    t.append(el("thead", null, [el("tr", null, [el("th", { text: "" }), ...I.months().map((m) => el("th", { scope: "col", text: m.replace(".", "") })), el("th", { scope: "col", text: T("Year") })])]));
+    const cell = (v, sc, title, from, to, cls) => (v === null ? el("td") : el("td", { class: cls }, [el("button", { type: "button", style: heat(v, sc), title: title + ": " + pct(v, 2), text: num(v * 100, 1), onclick: () => A.showDates(from, to) })]));
+    t.append(el("tbody", null, years.slice().reverse().map((y) => el("tr", null, [el("th", { scope: "row", text: y }), ...I.months().map((name, k) => cell(mo[y][k + 1], scale, name + " " + y, lastDay(+y, k), lastDay(+y, k + 1))), cell(mo[y].Year, ys, y, y - 1 + "-12-31", y + "-12-31", "total")]))));
+  }
+  function falls(res) {
+    const list = res.report.worst_falls, days = (a, b) => F.span(F.daysBetween(a, b));
+    table("falls-table", [T("Fall"), T("Peak"), T("Lowest point"), T("Time to recover")], list.map((f) => el("tr", { tabindex: 0, onclick: () => A.showDates(f.peak, f.recovery || "9999-12-31"), onkeydown: (e) => { if (e.key === "Enter") A.showDates(f.peak, f.recovery || "9999-12-31"); } },
+      [el("td", { class: "neg", text: pct(f.depth, 1) }), td(date(f.peak)), td(date(f.trough)), td(f.recovery ? days(f.trough, f.recovery) : T("not yet"), f.recovery ? "" : "muted")])));
   }
 
-  // ---------------------------------------------------------- Black-Litterman
-  var bl = { views: null };
-  function blackLitterman(A, res, o) {
-    var assets = res.data.assets, el = A.el, box = A.$("bl-views");
-    if (!bl.views) bl.views = [];
-    bl.views = bl.views.filter(function (v) { return assets.indexOf(v.asset) > -1 && (v.type !== "relative" || assets.indexOf(v.versus) > -1); });
-    function rerun() { blackLitterman(A, window.PAApp ? window.PAApp.last() : res, { animate: true }); }
-    var rerunSoon = A.debounce(rerun, 150);
-    // views editor
-    box.textContent = "";
-    if (!bl.views.length) box.appendChild(el("p", { class: "block-note", text: "No views yet. Example: “" + assets[0] + " will return 8% a year, 50% confident”." }));
-    bl.views.forEach(function (v, k) {
-      var type = el("select", { "aria-label": "View type" }, [el("option", { value: "absolute", text: "will return" }), el("option", { value: "relative", text: "will beat" })]);
-      type.value = v.type;
-      var a1 = el("select", { "aria-label": "Asset" }, assets.map(function (a) { return el("option", { value: a, text: a }); })); a1.value = v.asset;
-      var a2 = el("select", { "aria-label": "Compared with" }, assets.map(function (a) { return el("option", { value: a, text: a }); }));
-      a2.value = v.versus || assets[assets.length > 1 ? 1 : 0]; a2.hidden = v.type !== "relative";
-      var val = el("input", { type: "number", step: "0.5", value: String(Math.round(v.value * 1000) / 10), "aria-label": "Return, percent a year" });
-      var conf = el("input", { type: "range", min: "5", max: "100", step: "5", value: String(Math.round(v.confidence * 100)), "aria-label": "Confidence" });
-      var confLabel = el("span", { class: "conf", text: Math.round(v.confidence * 100) + "% sure" });
-      var del = el("button", { type: "button", class: "remove", "aria-label": "Remove this view", text: "×" });
-      function update() {
-        v.type = type.value; v.asset = a1.value; v.versus = a2.value; a2.hidden = v.type !== "relative";
-        v.value = (Number(val.value) || 0) / 100; v.confidence = Number(conf.value) / 100;
-        confLabel.textContent = conf.value + "% sure";
-      }
-      [type, a1, a2, val].forEach(function (c) { c.addEventListener("change", function () { update(); rerun(); }); });
-      conf.addEventListener("input", function () { update(); rerunSoon(); });
-      del.addEventListener("click", function () { bl.views.splice(k, 1); rerun(); });
-      box.appendChild(el("div", { class: "view-row" }, [a1, type, a2, val, el("span", { text: v.type === "relative" ? "% a year more" : "% a year" }), conf, confLabel, del]));
-    });
-    A.$("bl-add").hidden = bl.views.length >= 6 || !assets.length;
-
-    var s = res.report._series, cov = res.opt.cov, rfA = s.rfA, n = assets.length;
-    var wRef = A.$("bl-ref").value === "equal" ? assets.map(function () { return 1 / n; }) : s.target.slice();
-    var delta = Math.max(0.5, Number(A.$("bl-delta").value) || 2.5);
-    var vm = M.viewMatrices(bl.views.filter(function (v) { return v.type !== "relative" || v.versus !== v.asset; }), assets, rfA);
-    var post = M.blPosterior(cov, wRef, vm.P, vm.Q, vm.confidence, delta, 0.05);
-    var cap = Math.max(A.state.cap, Math.ceil(100 / n) / 100);
-    var muTot = post.posterior.map(function (v) { return v + rfA; });
-    var wBL = Math.max.apply(null, muTot) > rfA ? E.maxSharpe(muTot, post.cov, rfA, cap) : E.minVariance(post.cov, cap);
-    C.draw("chart-bl", {
-      type: "bar",
-      data: { labels: assets, datasets: [
-        { label: "Implied by the starting weights", data: post.implied.map(function (v) { return v + rfA; }), backgroundColor: A.css("--axis"), borderRadius: 3 },
-        { label: "With your views", data: muTot, backgroundColor: A.css("--accent"), borderRadius: 3 }
-      ] },
-      options: { responsive: true, maintainAspectRatio: false,
-        scales: { x: { grid: { display: false }, ticks: { color: A.css("--ink-2") } }, y: C.valueAxis(function (v) { return A.pct(v, 0); }) },
-        plugins: { legend: C.legend(), tooltip: C.tooltip({ callbacks: { label: function (c) { return A.pct(c.raw, 1) + "  " + c.dataset.label; } } }) } }
-    }, { animate: o.animate });
-    var rows = assets.map(function (a, i) {
-      return el("tr", null, [el("th", { scope: "row" }, [el("span", { class: "col-key", style: "background:" + A.seriesColor(i) }), a]),
-        el("td", { text: A.pct(wRef[i], 1) }), el("td", { text: A.pct(post.implied[i] + rfA, 1) }), el("td", { text: A.pct(muTot[i], 1) }),
-        el("td", { text: A.pct(wBL[i], 1) }), el("td", { class: signClass(Math.round((wBL[i] - wRef[i]) * 1000)), text: signed(A, wBL[i] - wRef[i]) })]);
-    });
-    var load = el("button", { type: "button", class: "ghost small", text: "Load these weights" });
-    load.addEventListener("click", function () {
-      var w = {}; assets.forEach(function (a, i) { w[a] = wBL[i]; });
-      A.setWeights(w); A.markPreset(null); A.compute({ animate: true }); A.toast("Loaded the Black-Litterman weights");
-    });
-    rows.push(el("tr", null, [el("th", { scope: "row", text: "" }), el("td"), el("td"), el("td"), el("td", null, [load]), el("td")]));
-    table(A, "bl-table", ["Asset", "Starting weight", "Implied return", "Return with views", "Black-Litterman weight", "Change"], rows,
-      "Returns are expected total returns a year. Weights maximize the Sharpe ratio on the new returns and covariance, long only, within the max weight.");
+  // ------------------------------------------------------------------ risk
+  function risk(res, how) { contributions(res, how); distribution(res, how); varModels(res, how); rolling(res, how); correlations(res); }
+  function contributions(res, how) {
+    const r = res.report, a = r.assets; note("dr-note", T("Weight and share of the portfolio's volatility ({vol}). A bar longer than its weight is an asset that drives the risk.", { vol: pct(r.risk.volatility, 1) }));
+    C["chart-risk"].update({ label: T("Weight and share of risk of each asset"), rows: a.map((s) => ({ key: s, label: s })), rowHeight: 46, x: { format: F.pctTick },
+      marks: [{ id: "risk", type: "bar", name: T("Share of risk"), color: "--ink", colors: (i) => A.assetColor(i), values: a.map((s) => r.risk.percent[s]) }, { id: "w", type: "bar", name: T("Weight"), color: "--ink-3", colors: (i) => A.assetColor(i), alpha: 0.4, values: a.map((s) => r.weights[s]) }],
+      tip: (i) => ({ title: a[i], rows: [{ name: T("of the risk"), value: pct(r.risk.percent[a[i]], 1) }, { name: T("of the money"), value: pct(r.weights[a[i]], 1) }] }),
+      table: () => ({ head: [T("Asset"), T("Weight"), T("Share of risk")], rows: a.map((s) => [s, pct(r.weights[s], 1), pct(r.risk.percent[s], 1)]) }) }, how);
   }
-  function bindBL(A) {
-    A.$("bl-add").addEventListener("click", function () {
-      var res = window.PAApp.last(); if (!res) return;
-      var a = res.data.assets;
-      bl.views.push({ type: "absolute", asset: a[0], versus: a[1] || a[0], value: 0.08, confidence: 0.5 });
-      blackLitterman(A, res, { animate: true });
-    });
-    ["bl-ref", "bl-delta"].forEach(function (id) {
-      A.$(id).addEventListener("change", function () { var res = window.PAApp.last(); if (res) blackLitterman(A, res, { animate: true }); });
-    });
+  let cutoff = null;
+  function distribution(res, how) {
+    const r = res.report, x = r._series.returns, sm = r.summary.Portfolio, n = x.length, bins = Math.min(64, Math.max(17, Math.round(Math.sqrt(n) * 1.2))), h = E.histogram(x, bins), mu = E.mean(x), sd = E.std(x);
+    const edges = h.counts.map((_, i) => h.lo + i * h.width).concat(h.lo + bins * h.width), at = cutoff === null ? -sm.var_historical : cutoff, curve = { x: [], y: [] };
+    for (let k = 0; k <= 160; k++) { const v = edges[0] + (edges[bins] - edges[0]) * k / 160; curve.x.push(v); curve.y.push(n * h.width * E.normPdf((v - mu) / sd) / sd); }
+    const worse = x.filter((v) => v < at).length, avg = worse ? E.mean(x.filter((v) => v < at)) : null;
+    note("dist-note", T("{n} days out of {total} ({share}) were worse than {cut}: on average they returned {avg}. Drag the line to ask about another loss.", { n: F.count(worse), total: F.count(n), share: pct(worse / n, 1), cut: pct(at, 1), avg: avg === null ? "–" : pct(avg, 1) }));
+    C["chart-dist"].update({ label: T("How often each daily return happened"), top: 6, x: { domain: [edges[0], edges[bins]], format: F.pctTick }, y: { zero: true, format: (v) => F.count(v) },
+      marks: [{ id: "days", type: "bars", name: T("Days"), color: "--ink-3", edges, values: h.counts, colors: (i) => (h.centers[i] < at ? "--down" : "--ink-3") }, { id: "normal", type: "line", name: T("If returns were normal"), color: "--ink-2", dash: [6, 4], width: 1.6, x: curve.x, y: curve.y }],
+      vlines: [{ value: at, grip: true, label: cutoff === null ? "VaR " + pct(level() / 100, 0) + ": " + pct(at, 1) : pct(at, 1), onDrag: (v) => { cutoff = v; distribution(A.last, "none"); } }],
+      probe: (v, _, g, px) => { const i = Math.max(0, Math.min(bins - 1, Math.floor((v - h.lo) / h.width))); return { x: px, tip: { title: T("From {a} to {b}", { a: pct(edges[i], 1), b: pct(edges[i + 1], 1) }), rows: [{ color: h.centers[i] < at ? "--down" : "--ink-3", swatch: "box", value: F.count(h.counts[i]), name: T("days") }, { color: "--ink-2", swatch: "dash", value: num(n * h.width * E.normPdf((h.centers[i] - mu) / sd) / sd, 1), name: T("if returns were normal") }] }, at: [px, 60] }; },
+      onReset: () => { cutoff = null; distribution(A.last, "morph"); },
+      table: () => ({ head: [T("From"), T("to"), T("Days")], rows: h.counts.map((c, i) => [pct(edges[i], 2), pct(edges[i + 1], 2), F.count(c)]) }) }, how);
   }
-
-  // ----------------------------------------------------------------- backtest
-  var BT_COLORS = { your_weights: "--ink", equal_weight: "--ink-3", min_variance: "--s3", max_sharpe: "--s2", risk_parity: "--s1" };
-  function backtest(A, res, o) {
-    var full = A.dataset.data, el = A.el;
-    var ar = E.assetReturns(full), dates = full.dates.slice(1), end = res.range[1];
-    ar = ar.map(function (x) { return x.slice(0, end); }); dates = dates.slice(0, end);
-    var opts = { lookback: Number(A.$("bt-lookback").value), rebalance: A.$("bt-rebalance").value, estimator: A.state.estimator,
-      costBps: Math.max(0, Number(A.$("bt-cost").value) || 0), rf: A.state.rf, maxWeight: Math.max(A.state.cap, Math.ceil(100 / full.assets.length) / 100),
-      start: res.range[0] };
-    var target = E.normalizeWeights(fullWeights(A), full.assets);
-    var key = JSON.stringify([opts, dates.length, dates[0], weightKey(A), A.dataset.base]);
-    if (!memo.bt || memo.bt.key !== key) {
-      setNote(A, "bt-note", "Running the backtest…");
-      setTimeout(function () {
-        try { memo.bt = { key: key, value: M.walkForward(ar, dates, target, opts) }; }
-        catch (err) { memo.bt = { key: key, value: { error: err.message } }; }
-        backtest(A, res, o);
-      }, 30);
-      return;
-    }
-    var bt = memo.bt.value;
-    if (bt.error) { setNote(A, "bt-note", bt.error); A.$("bt-table").textContent = ""; emptyChart("chart-bt"); emptyChart("chart-bt-weights"); return; }
-    var ins = res.report.optimal.max_sharpe.sharpe, oos = bt.strategies.max_sharpe.sharpe;
-    setNote(A, "bt-note", "From " + A.fmtDate(bt.start) + " to " + A.fmtDate(bt.end) + ". At every " + (opts.rebalance === "monthly" ? "month" : "quarter") +
-      "-end each rule sees only the previous " + Math.round(opts.lookback / 252) + " year" + (opts.lookback > 252 ? "s" : "") + " of returns, sets its weights, then lives with them; trading costs " +
-      opts.costBps + " bp of turnover. Max Sharpe looked like a Sharpe of " + A.num(ins) + " with hindsight on the Optimize tab; out of sample it delivered " + A.num(oos) + "." +
-      (opts.start < opts.lookback ? " The test starts after the first " + Math.round(opts.lookback / 252) + " year(s) of data." : ""));
-    var datasets = M.STRATEGIES.map(function (k) {
-      var st = bt.strategies[k];
-      return C.lineDataset(st.name, E.wealth(st.returns), A.css(BT_COLORS[k]), { borderWidth: k === "your_weights" ? 2.5 : 1.6, borderDash: k === "equal_weight" ? [5, 4] : undefined });
-    });
-    C.draw("chart-bt", {
-      type: "line",
-      data: { labels: [dates[bt.observations ? dates.length - bt.observations - 1 : 0]].concat(bt.dates), datasets: datasets },
-      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { x: C.dateAxis(), y: C.valueAxis(function (v) { return A.num(v, 2); }) },
-        plugins: { legend: C.legend(), tooltip: C.tooltip({ itemSort: function (a, b) { return b.raw - a.raw; }, callbacks: {
-          title: function (it) { return A.fmtDate(it[0].label); }, label: function (c) { return A.num(c.raw, 3) + "  " + c.dataset.label; } } }) } }
-    }, { reveal: o.reveal });
-    var best = M.STRATEGIES.reduce(function (b, k) { return bt.strategies[k].sharpe > bt.strategies[b].sharpe ? k : b; }, "your_weights");
-    var rows = M.STRATEGIES.map(function (k) {
-      var st = bt.strategies[k];
-      return el("tr", { class: k === "your_weights" ? "highlight" : null }, [
-        el("th", { scope: "row" }, [el("span", { class: "col-key", style: "background:" + A.css(BT_COLORS[k]) }), st.name + (k === best ? " (best Sharpe)" : "")]),
-        el("td", { text: A.pct(st.cagr, 1) }), el("td", { text: A.pct(st.volatility, 1) }), el("td", { text: A.num(st.sharpe) }),
-        el("td", { text: A.pct(st.max_drawdown, 1) }), el("td", { text: A.pct(st.turnover, 0) })]);
-    });
-    table(A, "bt-table", ["Rule", "CAGR", "Volatility", "Sharpe ratio", "Max drawdown", "Turnover a year"], rows,
-      "Turnover a year: total weight traded per year (100% = the whole portfolio once). Covariance: " +
-      (opts.estimator === "ledoit_wolf" ? "Ledoit-Wolf shrinkage" : "sample") + ", as chosen on the Optimize tab.");
-    // weights over time
-    var sel = A.$("bt-strategy");
-    if (!sel.options.length) {
-      M.STRATEGIES.forEach(function (k) { sel.appendChild(el("option", { value: k, text: M.STRATEGY_NAMES[k] })); });
-      sel.value = "min_variance";
-      sel.addEventListener("change", function () { var r2 = window.PAApp.last(); if (r2) backtest(A, r2, { animate: true }); });
-    }
-    var hist = bt.strategies[sel.value].weights;
-    C.draw("chart-bt-weights", {
-      type: "line",
-      data: { labels: hist.map(function (h) { return h[0]; }), datasets: full.assets.map(function (a, j) {
-        return { label: a, data: hist.map(function (h) { return h[1][j]; }), borderColor: A.seriesColor(j), backgroundColor: C.rgba(A.seriesColor(j), 0.55),
-          fill: j === 0 ? "origin" : "-1", stepped: true, pointRadius: 0, borderWidth: 1 };
-      }) },
-      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { x: monthAxis(A), y: C.valueAxis(function (v) { return A.pct(v, 0); }, { stacked: true, min: 0, max: 1 }) },
-        plugins: { legend: C.legend(), tooltip: C.tooltip({ callbacks: { title: function (it) { return "Set on " + A.fmtDate(it[0].label); },
-          label: function (c) { return A.pct(c.raw, 1) + "  " + c.dataset.label; } } }) } }
-    }, { animate: o.animate });
+  function varModels(res, how) {
+    const f = res.full, r = f.returns.slice(0, res.range[1]), dates = f.dates.slice(0, res.range[1]), chart = C["chart-var"]; let bt;
+    try { bt = cached("var", [weightKey(), r.length, res.range[0], A.state.level].join("|"), () => M.varBacktest(r, A.state.level, res.range[0], 250, 500, 250, f.P)); }
+    catch (err) { note("var-note", T("This test needs two years of prices before the period starts, and 100 days inside it. Choose a longer period.")); $("var-table").textContent = ""; chart.clear(T("Not enough days")); return; }
+    const model = $("var-model").value, k = bt.first_index, g = bt.garch, ds = dates.slice(k), ret = r.slice(k), line = bt.forecasts[model].slice(k).map((v) => -v), hits = []; ret.forEach((v, i) => { if (v < line[i]) hits.push({ x: i, y: v }); });
+    const x = bt.models[model];
+    note("var-note", T("Every evening each model forecasts the next day's {lv}% VaR from the data so far. {model} was broken on {n} days out of {total}; {exp} were expected.", { lv: level(), model: T(x.name), n: x.breaches, total: F.count(bt.days), exp: num(x.expected, 0) }) + (g && model === "garch" ? " " + T("Today's estimate: alpha {a}, beta {b}, long-run volatility {v}.", { a: num(g.alpha, 2), b: num(g.beta, 2), v: pct(g.long_run_vol, 1) }) : ""));
+    chart.update(Object.assign({ label: T("Daily returns, forecast VaR and the days that broke it"), dates: ds, y: { zero: true, format: F.pctTick, tip: (v) => pct(v, 2) },
+      marks: [{ id: "ret", type: "columns", name: T("Daily return"), color: "--axis", y: ret }, { id: "var", type: "line", name: T("{model} VaR", { model: T(x.name) }), color: "--ink", width: 1.75, y: line }, { id: "hit", type: "dots", name: T("Broken"), color: "--down", r: 3.5, data: hits }] }, A.nav(ds)), how);
+    table("var-table", [T("Model"), T("Days broken / expected"), T("Share"), T("Right number? (Kupiec p)"), T("Spread out? (Christoffersen p)"), T("Basel zone"), T("VaR for tomorrow")], M.MODELS.map((m) => {
+      const q = bt.models[m]; return el("tr", { class: m === model ? "highlight" : null, onclick: () => { $("var-model").value = m; varModels(A.last, "morph"); } }, [el("th", { scope: "row", text: T(q.name) }), td(q.breaches + " / " + num(q.expected, 1)), td(pct(q.rate, 2)), td(num(q.kupiec_p, 3), q.kupiec_p < 0.05 ? "neg" : ""), td(num(q.christoffersen_p, 3), q.christoffersen_p < 0.05 ? "neg" : ""), el("td", null, [el("span", { class: "zone " + q.zone, text: T({ green: "Green", yellow: "Yellow", red: "Red" }[q.zone]) })]), td(pct(bt.next[m], 2))]);
+    }), T("A p-value below 0.05 rejects the model. Click a row to draw it."));
   }
-
-  // ------------------------------------------------------------------ stress
-  function stress(A, res, o) {
-    var el = A.el, assets = res.data.assets, bench = res.benchmarkName && res.benchmarkPrices ? res.benchmarkName : null;
-    var series = {};
-    if (A.dataset.series) {
-      assets.forEach(function (a) { series[a] = A.dataset.series[a]; });
-      if (bench && A.dataset.series[bench]) series[bench] = A.dataset.series[bench];
+  /* Rolling charts use the days before the period too, so the line starts on its first day. */
+  function rolling(res, how) {
+    const st = A.state, f = res.full, k = st.window, chart = C["chart-rolling"], bench = res.benchmarkName, full = A.dataset.data, assets = full.assets;
+    if (st.roll === "beta" && !bench) st.roll = "vol";
+    if (!st.pair || st.pair.some((a) => !assets.includes(a))) st.pair = assets.length > 1 ? [assets[0], assets[1]] : null;
+    if (st.roll === "corr" && !st.pair) st.roll = "vol";
+    $("roll-beta").disabled = !bench; $("roll-corr").disabled = !st.pair; for (const b of $("rolling-view").children) b.setAttribute("aria-pressed", String(b.dataset.roll === st.roll));
+    const br = bench ? cached("bench", bench + weightKey(), () => { const p = A.dataset.benchmarkPrices || full.prices.map((row) => row[assets.indexOf(bench)]); return p.slice(1).map((v, i) => v / p[i] - 1); }) : null;
+    if (f.returns.length < k + 2) { chart.clear(T("Not enough days")); note("rolling-note", ""); return; }
+    const cut = (arr, name) => { const pad = new Array(k - 1).fill(null).concat(arr); return pad.slice(Math.max(0, res.range[0] - 0), res.range[1]); };
+    const dates = f.dates.slice(res.range[0], res.range[1]), mk = [weightKey(), k, st.rf, bench].join("|"), marks = [], P = T("Portfolio"); let y, text, hl = [];
+    if (st.roll === "vol" || st.roll === "sharpe") {
+      const fn = st.roll === "vol" ? (r) => E.rollingVolatility(r, k, f.P) : (r) => E.rollingSharpe(r, k, st.rf, f.P);
+      if (br) marks.push({ id: "b", type: "line", name: bench, color: "--ink-3", dash: [6, 4], width: 1.6, tag: true, y: cut(cached(st.roll + "b", mk, () => fn(br))) });
+      marks.push({ id: "p", type: "line", name: P, color: "--ink", width: 2.25, tag: true, y: cut(cached(st.roll, mk, () => fn(f.returns))), fill: st.roll === "vol" ? "base" : undefined, fillAlpha: 0.12 });
+      y = st.roll === "vol" ? { format: F.pctTick, tip: (v) => pct(v, 1), min: 0 } : { format: F.numTick, tip: (v) => num(v, 2) }; text = st.roll === "vol" ? T("Annualized volatility over the previous {w}.", { w: windowName(k) }) : T("Sharpe ratio over the previous {w}. Short windows swing a lot: read the trend, not the peaks.", { w: windowName(k) });
+      if (st.roll === "sharpe") hl = [{ value: 0 }];
+    } else if (st.roll === "beta") {
+      marks.push({ id: "p", type: "line", name: T("Beta against {bench}", { bench }), color: "--ink", width: 2.25, y: cut(cached("beta", mk, () => E.rollingBeta(f.returns, br, k))) }); y = { format: F.numTick, tip: (v) => num(v, 2) }; hl = [{ value: 1, label: T("moves one for one") }]; text = T("How much the portfolio moved for each 1% move of {bench}.", { bench });
     } else {
-      var d = A.dataset.data;
-      d.assets.forEach(function (a, j) { series[a] = { dates: d.dates, values: d.prices.map(function (row) { return row[j]; }) }; });
+      const [a, b] = st.pair, ra = full.prices.slice(1).map((row, i) => row[assets.indexOf(a)] / full.prices[i][assets.indexOf(a)] - 1), rb = full.prices.slice(1).map((row, i) => row[assets.indexOf(b)] / full.prices[i][assets.indexOf(b)] - 1);
+      const corr = cached("corr", mk + a + b, () => { const out = []; let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0; for (let t = 0; t < ra.length; t++) { sa += ra[t]; sb += rb[t]; saa += ra[t] ** 2; sbb += rb[t] ** 2; sab += ra[t] * rb[t]; if (t >= k) { const q = t - k; sa -= ra[q]; sb -= rb[q]; saa -= ra[q] ** 2; sbb -= rb[q] ** 2; sab -= ra[q] * rb[q]; } if (t >= k - 1) out.push((sab - sa * sb / k) / Math.sqrt((saa - sa * sa / k) * (sbb - sb * sb / k))); } return out; });
+      marks.push({ id: "p", type: "line", name: a + " / " + b, color: "--ink", width: 2.25, y: cut(corr), fill: 0, fillAlpha: 0.12 }); y = { format: F.numTick, tip: (v) => num(v, 2), domain: [-1, 1] }; hl = [{ value: 0 }]; text = T("Correlation of {a} and {b} over the previous {w}. When it climbs in a crisis, diversification is leaving.", { a, b, w: windowName(k) });
     }
-    var w = {}; assets.forEach(function (a) { w[a] = res.report.weights[a]; });
-    var rows = M.stressTable(series, w), benchRows = bench ? M.stressTable(series, (function () { var b = {}; b[bench] = 1; return b; })()) : null;
-    var covered = rows.filter(function (r) { return r.portfolio !== null; });
-    setNote(A, "stress-note", covered.length ?
-      "The portfolio is bought at the close of the first day and held without rebalancing to the last day, with prices in " + (A.dataset.base || "local currencies") +
-      ". Dates run from the S&P 500's peak to its trough. Assets that did not exist yet are left out and the others scaled up to 100% (marked *)." :
-      "None of these assets has prices in any of the scenarios. Add assets with a longer history (for example SPY, TLT or GLD).");
-    var labels = rows.map(function (r) { return r.name; });
-    var ds = [{ label: "Portfolio", data: rows.map(function (r) { return r.portfolio; }), backgroundColor: A.css("--ink"), borderRadius: 2, barPercentage: 0.8, categoryPercentage: 0.75 }];
-    if (benchRows) ds.push({ label: bench, data: benchRows.map(function (r) { return r.portfolio; }), backgroundColor: A.css("--axis"), borderRadius: 2, barPercentage: 0.8, categoryPercentage: 0.75 });
-    C.draw("chart-stress", {
-      type: "bar", data: { labels: labels, datasets: ds },
-      options: { indexAxis: "y", responsive: true, maintainAspectRatio: false,
-        scales: { y: { grid: { display: false }, ticks: { color: A.css("--ink-2"), font: { size: 11 } } }, x: C.valueAxis(function (v) { return A.pct(v, 0); }) },
-        plugins: { legend: C.legend(ds.length > 1), tooltip: C.tooltip({ callbacks: { label: function (c) { return c.raw === null ? "no prices" : signed(A, c.raw) + "  " + c.dataset.label; } } }) } }
-    }, { animate: o.animate });
-    var worst = Math.min.apply(null, rows.map(function (r) { return r.portfolio === null ? 0 : r.portfolio; }).concat(benchRows ? benchRows.map(function (r) { return r.portfolio || 0; }) : [])) || -1;
-    function barCell(v, partial) {
-      if (v === null) return el("td", { class: "muted", text: "n/a", title: "No prices on these dates" });
-      var width = Math.min(90, Math.round(Math.abs(v) / Math.abs(worst) * 90));
-      return el("td", null, [el("div", { class: "bar-cell" }, [el("span", { class: signClass(v), text: signed(A, v) + (partial ? "*" : "") }),
-        el("i", { class: v >= 0 ? "pos" : null, style: "width:" + Math.max(2, width) + "px" })])]);
-    }
-    var trs = rows.map(function (r, i) {
-      var cells = [el("td", null, [r.name + " ", el("small", { text: A.fmtDate(r.start) + " to " + A.fmtDate(r.end) + ". " + r.about })]),
-        barCell(r.portfolio, r.portfolio !== null && r.coverage < 0.999)];
-      if (benchRows) cells.push(barCell(benchRows[i].portfolio));
-      assets.forEach(function (a) { var v = r.assets[a]; cells.push(el("td", { class: v === null ? "muted" : signClass(v), text: v === null ? "n/a" : signed(A, v) })); });
-      return el("tr", null, cells);
-    });
-    table(A, "stress-table", ["Scenario", "Portfolio"].concat(benchRows ? [bench] : []).concat(assets), trs);
+    note("rolling-note", text); for (const m of marks) m.tagFormat = y.tip;
+    chart.update(Object.assign({ label: text, dates, marks, y, hlines: hl, legendAlways: true }, A.nav(dates)), how);
+  }
+  const windowName = (k) => T({ 63: "3 months", 126: "6 months", 252: "1 year" }[k]);
+  function correlations(res) {
+    const corr = res.report.correlation, a = res.report.assets, t = $("corr-table"); t.textContent = "";
+    t.append(el("thead", null, [el("tr", null, [el("th"), ...a.map((s) => el("th", { scope: "col", text: s }))])]), el("tbody", null, a.map((s, i) => el("tr", null, [el("th", { scope: "row", text: s }), ...a.map((q, j) => (j > i ? el("td", { style: "background:none" }) : j === i ? el("td", { class: "muted", text: "1" }) : el("td", null, [el("button", { type: "button", style: heat(corr[s][q], 1), text: num(corr[s][q]), title: s + " / " + q, onclick: () => { A.state.roll = "corr"; A.state.pair = [q, s]; rolling(A.last, "morph"); $("rolling-title").scrollIntoView({ block: "start", behavior: F.reducedMotion ? "auto" : "smooth" }); } })])))]))));
   }
 
-  // ----------------------------------------------------------------- factors
-  var FACTOR_TEXT = {
-    "Mkt-RF": "Stock market minus cash", SMB: "Small minus big companies", HML: "Value minus growth (book-to-market)",
-    RMW: "Profitable minus unprofitable companies", CMA: "Conservative minus aggressive investment", MOM: "Past winners minus past losers"
-  };
-  function factors(A, res, o) {
-    var el = A.el, region = A.$("factor-region").value;
-    if (A.state.mode !== "live") {
-      setNote(A, "factor-note", "Factor regressions need the live data: the factor returns are in US dollars and dated like the market data.");
-      A.$("factor-table").textContent = ""; emptyChart("chart-factors"); return;
+  // -------------------------------------------------------------- optimize
+  let dial = null, dialKey = "";
+  function optimize(res, how) { frontierChart(res, how); optimalTable(res); views(res, how); }
+  function frontierPoint(line, u) { const lo = line[0].volatility, hi = line[line.length - 1].volatility, v = lo + (hi - lo) * u; let k = line.findIndex((p) => p.volatility >= v - 1e-12); if (k < 1) return line[Math.max(0, k)]; const a = line[k - 1], b = line[k], t = (v - a.volatility) / (b.volatility - a.volatility || 1); return { weights: a.weights.map((w, i) => w + (b.weights[i] - w) * t) }; }
+  function frontierChart(res, how) {
+    if (res.report.assets.length < 2) { // nothing to optimize
+      const text = T("Add a second asset to see how mixing them changes risk and return.");
+      note("frontier-note", text); C["chart-frontier"].clear(""); C["chart-map"].clear(""); $("risk-dial").disabled = $("dial-load").disabled = true; $("dial-out").textContent = ""; return;
     }
-    var r0 = res.data.dates[0], r1 = res.data.dates[res.data.dates.length - 1];
-    var usd = A.dataset.base === "USD" ? Promise.resolve({ returns: res.report._series.returns, dates: res.report._series.dates }) :
-      L.buildDataset(A.state.symbols, { base: "USD" }).then(function (ds) {
-        var d = ds.data, i0 = d.dates.findIndex(function (x) { return x >= r0; }), i1 = d.dates.length - 1;
-        while (i1 > 0 && d.dates[i1] > r1) i1--;
-        var sl = { assets: d.assets, dates: d.dates.slice(i0, i1 + 1), prices: d.prices.slice(i0, i1 + 1) };
-        var sim = E.simulate(sl, E.normalizeWeights(fullWeights(A), d.assets), A.state.rebalance);
-        return { returns: sim.returns, dates: sim.dates };
-      });
-    setNote(A, "factor-note", "Loading the factor data…");
-    Promise.all([L.factors(region), usd]).then(function (pair) {
-      var payload = pair[0], port = pair[1], reg;
-      try { reg = M.regressPortfolio(port.returns, port.dates, payload); }
-      catch (err) { setNote(A, "factor-note", err.message + " The factor files are published with a delay of about a month."); A.$("factor-table").textContent = ""; emptyChart("chart-factors"); return; }
-      setNote(A, "factor-note", "Daily regression of the portfolio's return over cash, in US dollars, on the " + payload.name + " factors from " +
-        A.fmtDate(reg.start) + " to " + A.fmtDate(reg.end) + " (" + reg.observations.toLocaleString("en-US") + " days; the factor files end about a month ago). The factors explain " +
-        A.pct(reg.r2, 0) + " of the daily ups and downs. Alpha is " + signed(A, reg.alpha) + " a year (t = " + A.num(reg.alpha_t, 1) + "): with |t| below 2 it is not distinguishable from zero.");
-      var names = M.FACTORS, betas = names.map(function (k) { return reg.betas[k]; });
-      var ci = names.map(function (k) { var se = Math.abs(reg.betas[k] / reg.t_stats[k]); return [reg.betas[k] - 1.96 * se, reg.betas[k] + 1.96 * se]; });
-      C.draw("chart-factors", {
-        type: "bar",
-        data: { labels: names, datasets: [
-          { type: "line", label: "Exposure (beta)", data: betas, showLine: false, pointRadius: 5, pointHoverRadius: 6, pointStyle: "rectRot",
-            pointBackgroundColor: A.css("--ink"), borderColor: A.css("--ink"), backgroundColor: A.css("--ink"), order: 0 },
-          { label: "95% confidence interval", data: ci, backgroundColor: C.rgba(A.css("--accent"), 0.25), borderColor: A.css("--accent"), borderWidth: 1, borderSkipped: false, barPercentage: 0.5, order: 1 }
-        ] },
-        options: { indexAxis: "y", responsive: true, maintainAspectRatio: false,
-          scales: { y: { grid: { display: false }, ticks: { color: A.css("--ink-2") } }, x: C.valueAxis(function (v) { return A.num(v, 1); }) },
-          plugins: { legend: C.legend(), tooltip: C.tooltip({ callbacks: { label: function (c) {
-            return Array.isArray(c.raw) ? "95% interval " + A.num(c.raw[0], 2) + " to " + A.num(c.raw[1], 2) : "Beta " + A.num(c.raw, 2); } } }) } }
-      }, { animate: o.animate });
-      var rows = names.map(function (k) {
-        var t = reg.t_stats[k];
-        return el("tr", null, [el("th", { scope: "row", text: k }), el("td", { class: "muted left", text: FACTOR_TEXT[k] }), el("td", { text: A.num(reg.betas[k], 2) }),
-          el("td", { class: Math.abs(t) >= 2 ? null : "muted", text: A.num(t, 1) }), el("td", { class: signClass(Math.round(reg.contribution[k] * 1000)), text: signed(A, reg.contribution[k]) })]);
-      });
-      rows.push(el("tr", { class: "highlight" }, [el("th", { scope: "row", text: "Alpha" }), el("td", { class: "muted left", text: "What the factors do not explain" }),
-        el("td", { text: signed(A, reg.alpha) }), el("td", { text: A.num(reg.alpha_t, 1) }), el("td", { text: "" })]));
-      table(A, "factor-table", ["Factor", "Meaning", "Beta", "t-stat", "Return from it, a year"], rows,
-        "t-stats use Newey-West standard errors (" + reg.lags + " lags). Return from a factor = beta × its average return. Adjusted R² " + A.num(reg.adj_r2, 2) +
-        ", residual volatility " + A.pct(reg.residual_vol, 1) + ". Source: " + payload.source + ".");
-    }).catch(function () {
-      setNote(A, "factor-note", "Factor data is not available yet: the data workflow downloads it once a day.");
-      A.$("factor-table").textContent = ""; emptyChart("chart-factors");
+    $("risk-dial").disabled = $("dial-load").disabled = false;
+    const r = res.report, s = r._series, assets = r.assets, fr = A.frontier(), line = fr.line, opt = r.optimal, n = assets.length, stats = (w) => Object.assign(E.portfolioStats(w, res.opt.mu, res.opt.cov, s.rfA), { weights: w });
+    const pt = (w, label) => { const q = stats(w); return { x: q.volatility, y: q.return, w, sharpe: q.sharpe, label }; }, me = stats(s.target), arr = (k) => assets.map((a) => opt[k].weights[a]);
+    const k = [r.period.start, r.period.end, assets, res.cap, A.state.estimator].join(); if (dial === null || dialKey !== k) { dialKey = k; const lo = line[0].volatility, hi = line[line.length - 1].volatility; dial = Math.max(0, Math.min(1, (opt.max_sharpe.volatility - lo) / (hi - lo || 1))); }
+    const here = pt(frontierPoint(line, dial).weights), sh = opt.max_sharpe.sharpe, xs = line.map((p) => p.volatility).concat(assets.map((_, j) => Math.sqrt(res.opt.cov[j][j]))), xMax = Math.max(...xs), xMin = Math.min(...xs) * 0.82;
+    note("frontier-note", (res.shrinkage !== null ? T("Covariance shrunk {p} of the way to a simple target (Ledoit-Wolf).", { p: pct(res.shrinkage, 0) }) : T("Sample covariance.")) + " " + T("Expected returns are past averages, the least reliable number here. Click a point to load its weights; drag to move, Ctrl and wheel to zoom."));
+    const chart = C["chart-frontier"];
+    chart.update({ label: T("Risk and return of portfolios made with these assets"), x: { format: F.pctTick, title: T("Volatility a year") }, y: { format: F.pctTick }, pan2d: true, onView: (on) => { $("frontier-reset").hidden = !on; }, onReset: () => chart.resetView(),
+      marks: [
+        { id: "cloud", type: "dots", small: true, name: T("Random mixes"), color: "--ink-3", alpha: 0.32, r: 2, data: fr.cloud.map((p) => ({ x: p.volatility, y: p.return, w: p.weights, sharpe: p.sharpe })) },
+        { id: "cml", type: "line", name: T("With cash (capital market line)"), color: "--ink-3", dash: [6, 4], width: 1.5, scale: false, x: [xMin, xMax], y: [s.rfA + sh * xMin, s.rfA + sh * xMax] },
+        { id: "line", type: "line", name: T("Efficient frontier"), color: "--ink", width: 2.5, x: line.map((p) => p.volatility), y: line.map((p) => p.return) },
+        { id: "assets", type: "dots", name: T("Single assets"), color: "--ink-2", legend: false, labels: true, r: 0, tip: false, data: [] },
+        ...assets.map((a, j) => ({ id: "a:" + a, type: "dots", name: a, legend: false, color: A.assetColor(j), r: 6, labels: true, prio: 1, data: [pt(assets.map((_, i) => (i === j ? 1 : 0)), a)] })),
+        { id: "min_variance", type: "dots", name: T("Min variance"), color: "--ink", legend: false, shape: "triangle", r: 7, labels: true, prio: 3, data: [pt(arr("min_variance"), T("Min variance"))] },
+        { id: "risk_parity", type: "dots", name: T("Risk parity"), color: "--ink", legend: false, shape: "diamond", r: 6, labels: true, prio: 2, data: [pt(arr("risk_parity"), T("Risk parity"))] },
+        { id: "max_sharpe", type: "dots", name: T("Max Sharpe"), color: "--ink", legend: false, shape: "star", r: 8, labels: true, prio: 4, data: [pt(arr("max_sharpe"), T("Max Sharpe"))] },
+        { id: "me", type: "dots", name: T("Your mix"), color: "--ink", legend: false, hollow: true, r: 7, labels: true, prio: 5, data: [pt(s.target, T("Your mix"))] },
+        { id: "dial", type: "dots", name: T("On the frontier"), color: "--accent", legend: false, ring: true, r: 12, data: [here] }],
+      dotTip: (d, m) => ({ title: m.name, rows: [{ name: T("return a year"), value: pct(d.y, 1) }, { name: T("volatility"), value: pct(d.x, 1) }, { name: T("Sharpe ratio"), value: num(d.sharpe) }], note: mixText(d.w, assets) + ". " + T("Click to load these weights.") }),
+      onClick: (h) => A.loadWeights(h.datum.w, T("Loaded: {name}", { name: mixText(h.datum.w, assets) })),
+      table: () => ({ head: [T("Volatility"), T("Return"), T("Sharpe ratio"), ...assets], rows: line.filter((_, i) => i % 4 === 0).map((p) => [pct(p.volatility, 1), pct(p.return, 1), num(p.sharpe), ...p.weights.map((w) => pct(w, 0))]) }) }, how);
+    $("risk-dial").value = dial * 100; $("dial-out").textContent = T("Return {r}, volatility {v}: {mix}", { r: pct(here.y, 1), v: pct(here.x, 1), mix: mixText(here.w, assets) }); $("dial-load").onclick = () => A.loadWeights(here.w, T("Loaded: {name}", { name: mixText(here.w, assets) }));
+    // what the frontier holds, stacked by asset
+    const X = line.map((p) => p.volatility); let base = X.map(() => 0); const layers = assets.map((a, j) => { const y0 = base, y1 = base.map((v, i) => v + line[i].weights[j]); base = y1; return { id: "a:" + a, type: "area", name: a, color: A.assetColor(j), opacity: 0.9, edge: true, x: X, y0, y1 }; });
+    if (X[X.length - 1] - X[0] < 1e-6) { C["chart-map"].clear(T("These assets leave only one efficient mix.")); return; }
+    C["chart-map"].update({ label: T("Weights of the efficient mixes at each level of volatility"), top: 20, x: { domain: [X[0], X[X.length - 1]], format: F.pctTick }, y: { domain: [0, 1], format: F.pctTick }, marks: layers,
+      vlines: [{ value: X[0] + (X[X.length - 1] - X[0]) * dial, grip: true, label: "", onDrag: (v) => { dial = (v - X[0]) / (X[X.length - 1] - X[0]); frontierChart(A.last, "none"); } }],
+      probe: (v, _, g, px) => { const p = stats(frontierPoint(line, (v - X[0]) / (X[X.length - 1] - X[0])).weights); return { x: px, at: [px, 70], tip: { title: T("Volatility {v}, return {r}", { v: pct(p.volatility, 1), r: pct(p.return, 1) }), rows: assets.map((a, j) => ({ color: A.assetColor(j), swatch: "box", name: a, value: pct(p.weights[j], 0), v: p.weights[j] })).filter((q) => q.v > 0.004).sort((a, b) => b.v - a.v) } }; } }, how);
+    void n; void me;
+  }
+  function optimalTable(res) {
+    const r = res.report, s = r._series, a = r.assets, rows = [["", T("Your mix"), s.target], ["equal_weight", T("Equal weight"), a.map(() => 1 / a.length)], ...[["min_variance", T("Min variance")], ["max_sharpe", T("Max Sharpe")], ["risk_parity", T("Risk parity")]].map(([k, name]) => [k, name, a.map((x) => r.optimal[k].weights[x])])];
+    table("optimal-table", [T("Mix"), T("Return"), T("Volatility"), T("Sharpe ratio"), ...a.map((x, j) => [key(A.assetColor(j)), x]), ""], rows.map(([k, name, w]) => { const st = E.portfolioStats(w, res.opt.mu, res.opt.cov, s.rfA); return el("tr", { class: k ? null : "highlight" }, [el("th", { scope: "row" }, [name + " ", k ? A.infoButton(k) : ""]), td(pct(st.return, 1)), td(pct(st.volatility, 1)), td(num(st.sharpe)), ...w.map((v) => td(pct(v, 1), v < 0.0005 ? "muted" : "")), el("td", null, [k ? el("button", { type: "button", class: "btn small", text: T("Load"), onclick: () => A.loadWeights(w, T("Loaded: {name}", { name }), k) }) : ""])]); }),
+      T("Returns here are arithmetic averages, a little higher than the compound return at the top of the page."));
+  }
+  let viewList = [];
+  function views(res, how) {
+    const a = res.report.assets, box = $("bl-views"), s = res.report._series, n = a.length; box.textContent = "";
+    viewList = viewList.filter((v) => a.includes(v.asset) && (v.type !== "relative" || a.includes(v.versus)));
+    const again = () => views(A.last, "morph"), soon = F.debounce(again, 120), opts = (v) => { const q = el("select", null, a.map((x) => el("option", { value: x, text: x }))); q.value = v; return q; };
+    if (!viewList.length) box.append(el("p", { class: "block-note", text: T("No views yet. For example: “{asset} will return 8% a year, and I am 50% sure”.", { asset: a[0] }) }));
+    viewList.forEach((v, i) => {
+      const who = opts(v.asset), type = el("select", { "aria-label": T("Kind of view") }, [el("option", { value: "absolute", text: T("will return") }), el("option", { value: "relative", text: T("will beat") })]), vs = opts(v.versus), val = el("input", { type: "number", step: 0.5, value: Math.round(v.value * 1000) / 10, "aria-label": T("Percent a year") }), sure = el("input", { type: "range", min: 5, max: 100, step: 5, value: v.confidence * 100, "aria-label": T("Confidence") }), out = el("span", { class: "conf", text: T("{p}% sure", { p: Math.round(v.confidence * 100) }) });
+      type.value = v.type; vs.hidden = v.type !== "relative"; const read = () => { v.asset = who.value; v.type = type.value; v.versus = vs.value; v.value = (Number(val.value) || 0) / 100; v.confidence = Number(sure.value) / 100; out.textContent = T("{p}% sure", { p: sure.value }); };
+      for (const c of [who, type, vs, val]) c.addEventListener("change", () => { read(); again(); }); sure.addEventListener("input", () => { read(); }); sure.addEventListener("change", () => { read(); soon(); });
+      box.append(el("div", { class: "view-row" }, [who, type, vs, v.type === "relative" ? T("by|amount") : "", val, T("% a year"), sure, out, el("button", { type: "button", class: "iconbtn", "aria-label": T("Remove this view"), onclick: () => { viewList.splice(i, 1); again(); } }, [F.icon("close")])]));
     });
+    $("bl-add").hidden = viewList.length >= 6;
+    const rfA = s.rfA, ref = $("bl-ref").value === "equal" ? a.map(() => 1 / n) : s.target, delta = Math.max(0.5, Number($("bl-delta").value) || 2.5), vm = M.viewMatrices(viewList.filter((v) => v.type !== "relative" || v.versus !== v.asset), a, rfA), post = M.blPosterior(res.opt.cov, ref, vm.P, vm.Q, vm.confidence, delta, 0.05);
+    const before = post.implied.map((v) => v + rfA), after = post.posterior.map((v) => v + rfA), w = Math.max(...after) > rfA ? E.maxSharpe(after, post.cov, rfA, res.cap) : E.minVariance(post.cov, res.cap);
+    C["chart-bl"].update({ label: T("Expected return of each asset before and after your views"), rows: a.map((x) => ({ key: x, label: x })), x: { format: F.pctTick }, rowHeight: 36,
+      marks: [{ id: "link", type: "link", color: "--accent", lo: before, hi: after }, { id: "before", type: "point", hollow: true, name: T("Implied by the starting weights"), color: "--ink-2", values: before }, { id: "after", type: "point", name: T("With your views"), color: "--accent", values: after }], value: (i) => pct(after[i], 1),
+      tip: (i) => ({ title: a[i], rows: [{ color: "--ink-2", swatch: "dot", name: T("implied"), value: pct(before[i], 1) }, { color: "--accent", swatch: "dot", name: T("with your views"), value: pct(after[i], 1) }] }), table: () => ({ head: [T("Asset"), T("Implied return"), T("Return with views")], rows: a.map((x, i) => [x, pct(before[i], 1), pct(after[i], 1)]) }) }, how);
+    table("bl-table", [T("Asset"), T("Starting weight"), T("Implied return"), T("Return with views"), T("Suggested weight"), T("Change")], [...a.map((x, i) => el("tr", null, [el("th", { scope: "row" }, [key(A.assetColor(i)), x]), td(pct(ref[i], 1)), td(pct(before[i], 1)), td(pct(after[i], 1)), td(pct(w[i], 1)), td(signed(w[i] - ref[i]), tone(w[i] - ref[i]))])), el("tr", null, [el("th"), td(""), td(""), td(""), el("td", null, [el("button", { type: "button", class: "btn small", text: T("Load"), onclick: () => A.loadWeights(w, T("Loaded: {name}", { name: "Black-Litterman" })) })]), td("")])]);
   }
 
-  // ----------------------------------------------------------------- holdings
-  var HOLD_KEY = "pa-holdings";
-  function readHoldings(A) { try { return JSON.parse(A.storage(HOLD_KEY) || "{}") || {}; } catch (e) { return {}; } }
-  function holdings(A, res) {
-    var el = A.el, t = A.$("holdings-table"), ds = A.dataset;
-    if (A.state.mode !== "live" || !ds.local) {
-      t.textContent = ""; t.appendChild(el("caption", { text: "Positions work with the live data." })); return;
-    }
-    var pos = readHoldings(A), base = ds.base, assets = A.state.symbols;
-    function fx(cur, date) {
-      if (!base || cur === base) return 1;
-      try { var v = E.convertToBase({ dates: [date], values: [1] }, cur, base, ds.usdPer).values; return v.length ? v[0] : null; }
-      catch (e) { return null; }
-    }
-    function save() { A.storage(HOLD_KEY, JSON.stringify(pos)); }
-    var total = 0, totalPnl = 0, totalFx = 0, rows = [], values = {};
-    assets.forEach(function (sym, j) {
-      var h = ds.local[sym], last = h.dates.length - 1, price = h.close[last], cur = L.currencyOf(sym), today = h.dates[last];
-      var p = pos[sym] || {}, qty = Number(p.qty) || 0, cost = Number(p.cost) || 0;
-      var fxNow = fx(cur, today), fxBuy = p.date ? fx(cur, p.date) : fxNow;
-      if (fxBuy === null) fxBuy = fxNow;
-      var value = qty * price * (fxNow || 1), pnlLocal = qty * (price - cost), pnlBase = qty * price * (fxNow || 1) - qty * cost * (fxBuy || 1);
-      var fxPart = qty * cost * ((fxNow || 1) - (fxBuy || 1));
-      values[sym] = value; total += value;
-      if (qty && cost) { totalPnl += pnlBase; totalFx += fxPart; }
-      function input(field, type, ph) {
-        var i = el("input", { type: type, value: p[field] !== undefined ? String(p[field]) : "", placeholder: ph, "aria-label": field + " " + sym, step: "any", min: type === "number" ? "0" : null });
-        i.addEventListener("change", function () { pos[sym] = pos[sym] || {}; pos[sym][field] = i.value === "" ? undefined : (type === "number" ? Number(i.value) : i.value); save(); holdings(A, res); });
-        return i;
-      }
-      rows.push({ sym: sym, cells: [
-        el("th", { scope: "row" }, [el("span", { class: "col-key", style: "background:" + A.seriesColor(j) }), sym]),
-        el("td", null, [input("qty", "number", "0")]), el("td", null, [input("cost", "number", A.money(price))]), el("td", null, [input("date", "date", "")]),
-        el("td", { text: A.money(price) + " " + cur }),
-        el("td", { text: base ? A.money(value) : A.money(qty * price) + " " + cur }),
-        el("td", { "data-weight": sym }),
-        el("td", { class: qty && cost ? signClass(pnlLocal) : "muted", text: qty && cost ? (pnlLocal >= 0 ? "+" : A.MINUS) + A.money(Math.abs(pnlLocal)) + " (" + signed(A, price / cost - 1) + ")" : "" }),
-        el("td", { class: qty && cost && base ? signClass(pnlBase) : "muted", text: qty && cost && base ? (pnlBase >= 0 ? "+" : A.MINUS) + A.money(Math.abs(pnlBase)) : "" }),
-        el("td", { class: "muted", text: qty && cost && base && cur !== base ? (fxPart >= 0 ? "+" : A.MINUS) + A.money(Math.abs(fxPart)) : "" })
-      ] });
-    });
-    t.textContent = "";
-    var cur = base || "local";
-    t.appendChild(el("thead", null, [el("tr", null, ["Asset", "Units", "Cost per unit", "Bought on", "Price now", "Value, " + cur, "Weight",
-      "Profit or loss, local", "Profit or loss, " + cur, "of which exchange rate"].map(function (h) { return el("th", { scope: "col", text: h }); }))]));
-    var tb = el("tbody");
-    rows.forEach(function (r) {
-      var tr = el("tr", null, r.cells);
-      var wc = tr.querySelector("[data-weight]"); wc.textContent = total > 0 && base ? A.pct(values[r.sym] / total, 1) : "";
-      tb.appendChild(tr);
-    });
-    t.appendChild(tb);
-    if (base) {
-      t.appendChild(el("tfoot", null, [el("tr", null, [el("th", { scope: "row", text: "Total" }), el("td"), el("td"), el("td"), el("td"),
-        el("td", { text: A.money(total) }), el("td", { text: total > 0 ? "100%" : "" }), el("td"),
-        el("td", { class: signClass(totalPnl), text: totalPnl ? (totalPnl >= 0 ? "+" : A.MINUS) + A.money(Math.abs(totalPnl)) : "" }),
-        el("td", { class: "muted", text: totalFx ? (totalFx >= 0 ? "+" : A.MINUS) + A.money(Math.abs(totalFx)) : "" })])]));
-    }
-    A.$("holdings-apply").disabled = !(total > 0 && base);
-    A.$("holdings-apply").title = base ? "" : "Pick a currency in Settings to add up positions in different currencies";
-    A.$("holdings-apply").onclick = function () {
-      var w = {}; assets.forEach(function (s) { w[s] = values[s] / total; });
-      A.setWeights(w); A.markPreset(null); A.compute({ animate: true }); A.toast("Weights set from your positions' market values");
-    };
-    A.$("holdings-clear").onclick = function () { pos = {}; save(); holdings(A, res); };
+  // -------------------------------------------------------------- backtest
+  const RULE = { your_weights: "--ink", equal_weight: "--ink-3", min_variance: "--s6", max_sharpe: "--s7", risk_parity: "--s5" }; // not the first asset colors, which appear in the same tab
+  let btRule = "max_sharpe";
+  function backtest(res, how) {
+    const full = A.dataset.data, end = res.range[1], opts = { lookback: Number($("bt-lookback").value), rebalance: $("bt-rebalance").value, estimator: A.state.estimator, costBps: Math.max(0, Number($("bt-cost").value) || 0), rf: A.state.rf, maxWeight: res.cap, start: res.range[0] };
+    const k = JSON.stringify([opts, end, weightKey()]), years = Math.round(opts.lookback / 252); let bt;
+    try { bt = cached("bt", k, () => M.walkForward(E.assetReturns(full).map((x) => x.slice(0, end)), full.dates.slice(1, end + 1), E.normalizeWeights(A.activeWeights(), full.assets), opts)); }
+    catch (err) { note("bt-note", T("The rules need {n} years of prices before they can start. Choose a longer period or a shorter estimate.", { n: years })); note("ci-note", ""); $("bt-table").textContent = ""; for (const c of ["chart-bt", "chart-ci", "chart-bt-weights"]) C[c].clear(T("Not enough days")); return; }
+    const st = bt.strategies, names = Object.fromEntries(M.STRATEGIES.map((q) => [q, T(M.STRATEGY_NAMES[q])])), dates = [full.dates[end - bt.observations], ...bt.dates];
+    note("bt-note", T(years === 1 ? "At each date the rules see only the previous year, choose their weights and live with them, paying {c} basis points on what they trade." : "At each date the rules see only the previous {n} years, choose their weights and live with them, paying {c} basis points on what they trade.", { n: years, c: opts.costBps }) + " " + T("With hindsight Max Sharpe promised a Sharpe ratio of {a}; here it delivered {b}.", { a: num(res.report.optimal.max_sharpe.sharpe), b: num(st.max_sharpe.sharpe) }));
+    const marks = M.STRATEGIES.map((q) => ({ id: q, type: "line", name: names[q], color: RULE[q], width: q === "your_weights" ? 2.75 : 1.75, y: E.wealth(st[q].returns), dash: q === "equal_weight" ? [6, 4] : undefined, tag: true, tagFormat: (v) => num(v), lead: q === "your_weights" })).reverse();
+    C["chart-bt"].update(Object.assign({ label: T("Value of each rule, out of sample"), dates, marks, y: { format: F.numTick, tip: (v) => num(v) }, measure: (a, b) => ({ title: T("{start} to {end}, {span}", { start: date(dates[a]), end: date(dates[b]), span: F.span(F.daysBetween(dates[a], dates[b])) }), rows: marks.slice().reverse().map((m) => ({ color: m.color, name: m.name, value: signed(m.y[b] / m.y[a] - 1) })) }) }, A.nav(dates)), how);
+    // intervals
+    const apart = M.STRATEGIES.filter((q) => q !== "your_weights" && (st[q].sharpe_diff_low > 0 || st[q].sharpe_diff_high < 0));
+    note("ci-note", (apart.length ? T("Only these differ from your weights by more than chance: {list}.", { list: apart.map((q) => names[q]).join(", ") }) : T("No. Over {span} the differences from your weights could all be chance: every interval of the difference contains zero.", { span: F.span(F.daysBetween(bt.start, bt.end)) })) + " " + T("Dots are the Sharpe ratios, bars their 95% intervals from 1,000 resampled histories."));
+    const R = M.STRATEGIES; C["chart-ci"].update({ label: T("Sharpe ratio of each rule with its 95% interval"), rows: R.map((q) => ({ key: q, label: names[q], strong: q === "your_weights" })), x: { format: F.numTick }, value: (i) => num(st[R[i]].sharpe),
+      marks: [{ id: "ci", type: "interval", color: "--ink-3", colors: (i) => RULE[R[i]], lo: R.map((q) => st[q].sharpe_low), hi: R.map((q) => st[q].sharpe_high) }, { id: "sr", type: "point", color: "--ink", colors: (i) => RULE[R[i]], values: R.map((q) => st[q].sharpe) }],
+      tip: (i) => ({ title: names[R[i]], rows: [{ name: T("Sharpe ratio"), value: num(st[R[i]].sharpe) }, { name: T("95% interval"), value: num(st[R[i]].sharpe_low, 1) + " – " + num(st[R[i]].sharpe_high, 1) }, ...(i ? [{ name: T("difference from yours"), value: F.signedNum(st[R[i]].sharpe_diff_low, 1) + " – " + F.signedNum(st[R[i]].sharpe_diff_high, 1) }] : [])] }),
+      table: () => ({ head: [T("Rule"), T("Sharpe ratio"), T("Low"), T("High")], rows: R.map((q) => [names[q], num(st[q].sharpe), num(st[q].sharpe_low), num(st[q].sharpe_high)]) }) }, how);
+    table("bt-table", [T("Rule"), T("Return a year"), T("Volatility"), T("Sharpe ratio"), T("Worst fall"), T("Traded a year")], R.map((q) => el("tr", { class: q === "your_weights" ? "highlight" : null }, [el("th", { scope: "row" }, [key(RULE[q]), names[q]]), td(pct(st[q].cagr, 1)), td(pct(st[q].volatility, 1)), td(num(st[q].sharpe)), td(pct(st[q].max_drawdown, 1)), td(pct(st[q].turnover, 0))])),
+      T("Traded a year: purchases plus sales, 200% means the whole portfolio was replaced once. Your own weights are not out of sample: you chose them knowing the past."));
+    // weights through time
+    const seg = $("bt-strategy"); seg.textContent = ""; for (const q of R.slice(1)) seg.append(el("button", { type: "button", "aria-pressed": String(q === btRule), text: names[q], onclick: () => { btRule = q; backtest(A.last, "morph"); } }));
+    const hist = st[btRule].weights, wd = hist.map((h) => h[0]); let base = wd.map(() => 0);
+    C["chart-bt-weights"].update({ label: T("Weights chosen by the rule at each date"), dates: wd, y: { domain: [0, 1], format: F.pctTick, tip: (v) => pct(v, 1) }, marks: full.assets.map((a, j) => { const y = hist.map((h) => h[1][j]), y0 = base, y1 = base.map((v, i) => v + y[i]); base = y1; return { id: "a:" + a, type: "area", name: a, color: A.assetColor(j), opacity: 0.9, edge: true, step: true, y, y0, y1 }; }) }, how);
   }
 
+  // ---------------------------------------------------------------- stress
+  let picked = null;
+  function seriesOf(sym) { const ds = A.dataset; if (ds.series && ds.series[sym]) return ds.series[sym]; return cached("series" + sym, weightKey() + sym, () => ({ dates: ds.data.dates, values: ds.data.prices.map((row) => row[ds.data.assets.indexOf(sym)]) })); }
+  function stress(res, how) {
+    const a = res.report.assets, w = res.report.weights, bench = res.benchmarkName, series = {}; for (const s of a) series[s] = seriesOf(s);
+    const rows = M.stressTable(series, w), br = bench ? M.stressTable({ [bench]: seriesOf(bench) }, { [bench]: 1 }) : null, ok = rows.map((r) => r.portfolio !== null);
+    if (picked === null || !ok[picked]) { const worst = rows.map((r, i) => [r.portfolio === null ? 1 : r.portfolio, i]).sort((x, y) => x[0] - y[0])[0]; picked = ok.some(Boolean) ? worst[1] : null; }
+    note("stress-note", picked === null ? T("None of these assets has prices in any of these crises. Add one with a longer history, such as SPY, TLT or GLD.") : T("Bought on the first day and held to the last, from the peak of the S&P 500 to its lowest point. Click a crisis to follow it day by day. A * marks assets that did not exist yet: the others are scaled up."));
+    C["chart-stress"].update({ label: T("Return of the portfolio in each crisis"), rows: rows.map((r) => ({ key: r.id, label: T(r.name), muted: r.portfolio === null })), rowHeight: br ? 42 : 36, selected: picked === null ? -1 : picked, x: { format: F.pctTick }, value: (i) => (rows[i].portfolio === null ? T("n/a") : signed(rows[i].portfolio) + (rows[i].coverage < 0.999 ? "*" : "")), legendAlways: false,
+      marks: [{ id: "p", type: "bar", name: T("Portfolio"), color: "--ink", values: rows.map((r) => r.portfolio) }, ...(br ? [{ id: "b", type: "bar", name: bench, color: "--ink-3", values: br.map((r) => r.portfolio) }] : [])],
+      onClick: (i) => { if (ok[i]) { picked = i; stress(A.last, "morph"); } }, tip: (i) => ({ title: date(rows[i].start) + " – " + date(rows[i].end), rows: ok[i] ? [{ color: "--ink", swatch: "box", name: T("Portfolio"), value: signed(rows[i].portfolio) }, ...(br && br[i].portfolio !== null ? [{ color: "--ink-3", swatch: "box", name: bench, value: signed(br[i].portfolio) }] : [])] : [], note: T(rows[i].about) }),
+      table: () => ({ head: [T("Crisis"), T("From"), T("to"), T("Portfolio"), ...a], rows: rows.map((r) => [T(r.name), date(r.start), date(r.end), signed(r.portfolio), ...a.map((s) => signed(r.assets[s]))]) }) }, how);
+    table("stress-table", [T("Crisis"), T("Portfolio"), ...(br ? [bench] : []), ...a.map((s, j) => [key(A.assetColor(j)), s])], rows.map((r, i) => el("tr", { class: i === picked ? "highlight" : null }, [el("th", { scope: "row", text: T(r.name) }), td(signed(r.portfolio) + (r.portfolio !== null && r.coverage < 0.999 ? "*" : ""), r.portfolio === null ? "muted" : tone(r.portfolio)), ...(br ? [td(signed(br[i].portfolio), br[i].portfolio === null ? "muted" : tone(br[i].portfolio))] : []), ...a.map((s) => td(signed(r.assets[s]), r.assets[s] === null ? "muted" : tone(r.assets[s])))])));
+    if (picked === null) { C["chart-path"].clear(""); return; }
+    path(rows[picked], a, w, bench, how);
+  }
+  function path(sc, a, w, bench, how) {
+    const live = a.filter((s) => sc.assets[s] !== null && w[s] > 0), total = live.reduce((x, s) => x + w[s], 0), ref = seriesOf(live[0]), lb = (d) => { let p = 0, q = ref.dates.length; while (p < q) { const m = (p + q) >> 1; if (ref.dates[m] <= d) p = m + 1; else q = m; } return p - 1; };
+    const i0 = lb(sc.start), i1 = lb(sc.end), i2 = Math.min(ref.dates.length - 1, i1 + Math.max(21, Math.round((i1 - i0) * 0.6))), dates = ref.dates.slice(i0, i2 + 1), rel = (s) => { const v = E.forwardFill(seriesOf(s), dates); return v.map((x) => (x === null ? null : x / v[0] - 1)); };
+    const each = Object.fromEntries(live.map((s) => [s, rel(s)])), port = dates.map((_, t) => live.reduce((x, s) => x + w[s] / total * each[s][t], 0)), marks = live.map((s) => ({ id: "a:" + s, type: "line", name: s, color: A.assetColor(a.indexOf(s)), dash: A.assetDash(a.indexOf(s)), width: 1.4, y: each[s], tag: live.length <= 6 }));
+    if (bench && !live.includes(bench)) { const b = rel(bench); if (b[0] !== null) marks.push({ id: "bench", type: "line", name: bench, color: "--ink-3", dash: [6, 4], width: 1.6, y: b, tag: true }); }
+    marks.push({ id: "p", type: "line", name: T("Portfolio"), color: "--ink", width: 2.75, y: port, tag: true, lead: true }); for (const m of marks) m.tagFormat = (v) => signed(v, 0);
+    $("path-title").textContent = T(sc.name); note("path-note", T(sc.about) + " " + T("The shaded part is the fall of the S&P 500; after it, the first weeks of the recovery.")); $("path-zoom").onclick = () => A.showDates(sc.start, dates[dates.length - 1]);
+    C["chart-path"].update({ label: T("The portfolio and its assets during the crisis"), title: T(sc.name), dates, marks, y: { zero: true, format: F.pctTick, tip: (v) => signed(v) }, regions: [{ i0: 0, i1: i1 - i0, color: "--down" }] }, how);
+  }
+
+  // --------------------------------------------------------------- factors
+  const FACTOR = { "Mkt-RF": ["Market", "shares minus cash"], SMB: ["Size", "small companies minus big ones"], HML: ["Value", "cheap companies minus expensive ones"], RMW: ["Profitability", "profitable companies minus weak ones"], CMA: ["Investment", "prudent companies minus aggressive ones"], MOM: ["Momentum", "recent winners minus recent losers"] };
+  let factorRun = 0;
+  function factors(res, how) {
+    const chart = C["chart-factors"], region = $("factor-region").value, run = ++factorRun, fail = (text) => { note("factor-note", text); $("factor-table").textContent = ""; chart.clear(""); };
+    if (A.state.mode !== "live") { fail(T("This analysis needs the live prices, because the factors are published in US dollars by date.")); return; }
+    const r0 = res.data.dates[0], r1 = res.data.dates[res.data.dates.length - 1], weights = A.activeWeights();
+    const usd = A.dataset.base === "USD" ? Promise.resolve(res.report._series) : L.buildDataset(A.state.symbols, { base: "USD" }).then((ds) => { const d = ds.data, i0 = d.dates.findIndex((x) => x >= r0); let i1 = d.dates.length - 1; while (i1 > 0 && d.dates[i1] > r1) i1--; return E.simulate({ assets: d.assets, dates: d.dates.slice(i0, i1 + 1), prices: d.prices.slice(i0, i1 + 1) }, E.normalizeWeights(weights, d.assets), A.state.rebalance); });
+    chart.loading(true);
+    return Promise.all([L.factors(region), usd]).then(([file, port]) => {
+      if (run !== factorRun) return; let g; try { g = M.regressPortfolio(port.returns, port.dates, file); } catch (err) { fail(T("The factors are published about a month late, and this period has fewer than 60 days in common with them. Choose a longer period.")); return; }
+      note("factor-note", T("The factors explain {r2} of the daily ups and downs in dollars, from {start} to {end}. What is left over is {alpha} a year (t {t}): {verdict}.", { r2: pct(g.r2, 0), start: date(g.start), end: date(g.end), alpha: signed(g.alpha), t: num(g.alpha_t, 1), verdict: Math.abs(g.alpha_t) < 2 ? T("not distinguishable from zero") : T("more than chance would explain") }));
+      const N = M.FACTORS, b = N.map((k) => g.betas[k]), se = N.map((k) => Math.abs(g.betas[k] / g.t_stats[k]));
+      chart.update({ label: T("Exposure of the portfolio to each factor"), rows: N.map((k) => ({ key: k, label: T(FACTOR[k][0]) })), rowHeight: 38, x: { format: F.numTick }, value: (i) => num(b[i]), marks: [{ id: "ci", type: "interval", name: T("95% interval"), color: "--ink-3", lo: b.map((v, i) => v - 1.96 * se[i]), hi: b.map((v, i) => v + 1.96 * se[i]) }, { id: "beta", type: "point", name: T("Exposure (beta)"), color: "--ink", values: b }],
+        tip: (i) => ({ title: T(FACTOR[N[i]][0]) + ", " + T(FACTOR[N[i]][1]), rows: [{ name: T("beta"), value: num(b[i]) }, { name: T("95% interval"), value: num(b[i] - 1.96 * se[i]) + " – " + num(b[i] + 1.96 * se[i]) }, { name: T("of return a year"), value: signed(g.contribution[N[i]]) }] }), table: () => ({ head: [T("Factor"), "Beta", "t"], rows: N.map((k) => [T(FACTOR[k][0]), num(g.betas[k]), num(g.t_stats[k], 1)]) }) }, how);
+      table("factor-table", [T("Factor"), el("span", { class: "left", text: T("What it is") }), T("Beta"), "t", T("Return from it, a year")], [...N.map((k) => el("tr", null, [el("th", { scope: "row", text: T(FACTOR[k][0]) + " (" + k + ")" }), td(T(FACTOR[k][1]), "muted left"), td(num(g.betas[k])), td(num(g.t_stats[k], 1), Math.abs(g.t_stats[k]) < 2 ? "muted" : ""), td(signed(g.contribution[k]), tone(g.contribution[k]))])), el("tr", { class: "highlight" }, [el("th", { scope: "row", text: "Alpha" }), td(T("what the factors do not explain"), "left"), td(""), td(num(g.alpha_t, 1)), td(signed(g.alpha), tone(g.alpha))])],
+        T("t-statistics use Newey-West standard errors; below 2 in absolute value, an exposure may be chance. Source: {source}.", { source: file.source }));
+    }).catch(() => { if (run === factorRun) fail(T("The factor file is not available yet: the data workflow downloads it once a day.")); });
+  }
+
+  // ------------------------------------------------------------ projection
+  function yearTicks(y) { const s = y <= 1 ? 0.25 : y <= 3 ? 0.5 : y <= 10 ? 1 : 2, out = []; for (let v = 0; v <= y; v += s) out.push(v); return out; }
+  function projection(res, how) {
+    const mc = A.state.mc, s = res.report._series, past = res.report.summary.Portfolio.cagr, own = mc.ret !== null, g = own ? mc.ret : past, slider = $("mc-return");
+    if (document.activeElement !== slider) slider.value = Math.round(g * 1000) / 10; $("mc-return-out").textContent = own ? pct(g, 1) : T("{r}, the average of the period above", { r: pct(g, 1) }); $("mc-history").hidden = !own;
+    const sim = E.monteCarlo(s.returns, { years: mc.years, paths: 1500, block: Math.min(mc.block, s.returns.length), stride: Math.max(1, Math.round(mc.years * s.P / 240)), seed: mc.seed, P: s.P, expectedReturn: g, keepPaths: 28 }), n = sim.years.length - 1, X = sim.years, up = (arr) => Array.from(arr, (v) => v * mc.amount), cur = A.dataset.base || "";
+    note("mc-note", T("After {y}, half of 1,500 simulated futures are above {mid}. Nine out of ten end between {lo} and {hi}, and {p} end below the {amt} invested.", { y: mc.years === 1 ? T("1 year") : T("{n} years", { n: mc.years }), mid: money(sim.bands[50][n] * mc.amount, cur), lo: money(sim.bands[5][n] * mc.amount), hi: money(sim.bands[95][n] * mc.amount, cur), p: pct(sim.prob_loss, sim.prob_loss > 0 && sim.prob_loss < 0.01 ? 1 : 0), amt: money(mc.amount, cur) }));
+    const below = (v, k) => { const col = sim.sorted[k]; let a = 0, b = col.length; while (a < b) { const m = (a + b) >> 1; if (col[m] < v) a = m + 1; else b = m; } return a / col.length; };
+    C["chart-mc"].update({ label: T("Simulated future values of the portfolio"), x: { domain: [0, X[n]], ticks: yearTicks(mc.years), format: (v) => (v === 0 ? T("Today") : T("year {n}", { n: F.numTick(v, v % 1 ? v % 0.5 ? 0.01 : 0.1 : 1) })) }, y: { format: (v) => F.compact(v), min: 0 }, revealMs: 1600, legendAlways: true,
+      marks: [...sim.paths.map((p, i) => ({ id: "path" + i, type: "line", color: "--s7", width: 1, alpha: 0.32, scale: false, x: X, y: up(p) })), { id: "p90", type: "area", name: T("9 out of 10 futures"), color: "--s7", opacity: 0.13, x: X, y0: up(sim.bands[5]), y1: up(sim.bands[95]) }, { id: "p50", type: "area", name: T("half of them"), color: "--s7", opacity: 0.22, x: X, y0: up(sim.bands[25]), y1: up(sim.bands[75]) }, { id: "mid", type: "line", name: T("Middle one"), color: "--ink", width: 2.5, x: X, y: up(sim.bands[50]) }],
+      hlines: [{ value: mc.amount, label: T("invested"), over: true }],
+      probe: (xv, yv, G, px, py) => { const k = Math.max(0, Math.min(n, Math.round(xv / mc.years * n))); return { x: px, y: py, cross: true, at: [px, py], tip: { title: k ? T("After {n} years", { n: num(X[k], 1) }) : T("Today"), rows: [{ strong: true, value: pct(1 - below(yv / mc.amount, k), 0), name: T("chance of more than {v}", { v: F.compact(yv) }) }, { color: "--ink", value: F.compact(sim.bands[50][k] * mc.amount), name: T("middle one") }, { color: "--s7", swatch: "box", value: F.compact(sim.bands[5][k] * mc.amount) + " – " + F.compact(sim.bands[95][k] * mc.amount), name: T("9 out of 10") }] } }; },
+      table: () => ({ head: [T("Years"), "5%", "25%", "50%", "75%", "95%"], rows: X.map((x, k) => [num(x, 2), ...[5, 25, 50, 75, 95].map((q) => money(sim.bands[q][k] * mc.amount))]).filter((_, k) => k % 12 === 0) }) }, how);
+  }
+
+  // ------------------------------------------------------------- positions
+  const HOLD = "pa-holdings", readPos = () => { try { return JSON.parse(F.store.get(HOLD) || "{}") || {}; } catch (e) { return {}; } };
+  function holdings(res) {
+    const t = $("holdings-table"), ds = A.dataset; t.textContent = "";
+    if (A.state.mode !== "live" || !ds.local) { t.append(el("caption", { text: T("Positions work with the live prices.") })); return; }
+    const pos = readPos(), base = ds.base, save = () => F.store.set(HOLD, JSON.stringify(pos)), fx = (cur, d) => { if (!base || cur === base) return 1; try { const v = E.convertToBase({ dates: [d], values: [1] }, cur, base, ds.usdPer).values; return v.length ? v[0] : null; } catch (e) { return null; } };
+    let total = 0, pnl = 0, fxs = 0; const vals = {}, rows = A.state.symbols.map((s, j) => {
+      const h = ds.local[s], n = h.dates.length - 1, price = h.close[n], cur = L.currencyOf(s), p = pos[s] || {}, q = Number(p.qty) || 0, cost = Number(p.cost) || 0, now = fx(cur, h.dates[n]) || 1, buy = (p.date && fx(cur, p.date)) || now, value = q * price * now, gain = q * price * now - q * cost * buy, part = q * cost * (now - buy);
+      vals[s] = value; total += value; if (q && cost) { pnl += gain; fxs += part; }
+      const input = (f, type, ph, label) => { const i = el("input", { type, value: p[f] === undefined ? "" : p[f], placeholder: ph, step: "any", min: type === "number" ? 0 : null, "aria-label": label + " " + s }); i.addEventListener("change", () => { pos[s] = pos[s] || {}; pos[s][f] = i.value === "" ? undefined : type === "number" ? Number(i.value) : i.value; save(); holdings(A.last); }); return i; };
+      return { s, tr: el("tr", null, [el("th", { scope: "row" }, [key(A.assetColor(j)), s]), el("td", null, [input("qty", "number", "0", T("Units"))]), el("td", null, [input("cost", "number", num(price), T("Paid per unit"))]), el("td", null, [input("date", "date", "", T("Bought on"))]), td(money(price, cur)), td(base ? money(value) : money(q * price, cur)), el("td", { class: "w" }), td(q && cost ? signed(price / cost - 1) : "", tone(price - cost)), td(q && cost && base ? (gain >= 0 ? "+" : F.MINUS) + money(Math.abs(gain)) : "", tone(gain)), td(q && cost && base && p.date ? (part >= 0 ? "+" : F.MINUS) + money(Math.abs(part)) : "", "muted")]) };
+    });
+    for (const r of rows) r.tr.querySelector(".w").textContent = total > 0 && base ? pct(vals[r.s] / total, 1) : "";
+    const c = base ? " (" + base + ")" : ""; table("holdings-table", [T("Asset"), T("Units"), T("Paid per unit"), T("Bought on"), T("Price now"), T("Value") + c, T("Weight"), T("Price change"), T("Profit or loss") + c, T("of which exchange rate")], rows.map((r) => r.tr));
+    if (base) t.append(el("tfoot", null, [el("tr", null, [el("th", { scope: "row", text: T("Total") }), td(""), td(""), td(""), td(""), td(money(total)), td(total > 0 ? pct(1, 0) : ""), td(""), td(pnl ? (pnl >= 0 ? "+" : F.MINUS) + money(Math.abs(pnl)) : "", tone(pnl)), td(fxs ? (fxs >= 0 ? "+" : F.MINUS) + money(Math.abs(fxs)) : "", "muted")])]));
+    const ap = $("holdings-apply"); ap.disabled = !(total > 0 && base); ap.title = base ? "" : T("Choose one currency at the top first."); ap.onclick = () => { const w = {}; for (const s of A.state.symbols) w[s] = vals[s] / total; A.markPreset(null); A.setWeights(w, T("Weights set from the value of your positions.")); }; $("holdings-clear").onclick = () => { F.store.set(HOLD, "{}"); $("import-note").hidden = true; holdings(A.last); };
+  }
+  /* A position file from a broker: finds the ticker, quantity and price columns by name,
+     in English, Italian, French or German, with comma or point decimals. */
+  function parsePositions(text) {
+    const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim()), names = { sym: /^(symbol|ticker|simbolo|symbole|kürzel|code|codice)\b/i, qty: /(quantity|^qty|units|shares|quantit|q\.t[aà]|quantité|nombre|stück|anzahl|menge)/i, cost: /(avg|average|cost|purchase|carico|medio|prix de revient|\bpru\b|prix moyen|einstand|kaufkurs)/i };
+    for (let i = 0; i < Math.min(lines.length, 15); i++) {
+      const sep = [";", "\t", ","].map((s) => [lines[i].split(s).length, s]).sort((a, b) => b[0] - a[0])[0][1], split = (l) => { const out = []; let cur = "", q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur.trim()); cur = ""; } else cur += ch; } out.push(cur.trim()); return out; };
+      const head = split(lines[i]), at = {}; for (const k of Object.keys(names)) at[k] = head.findIndex((h) => names[k].test(h.trim())); if (at.sym < 0 || at.qty < 0) continue;
+      const number = (v) => { let s = String(v || "").replace(/[^\d.,-]/g, ""); const c = s.lastIndexOf(","), p = s.lastIndexOf("."); if (c > p) s = s.replace(/\./g, "").replace(",", "."); else if (c > -1 && (p > -1 || /,\d{3}$/.test(s))) s = s.replace(/,/g, ""); return Number(s); };
+      return lines.slice(i + 1).map(split).map((c) => ({ sym: (c[at.sym] || "").toUpperCase(), qty: number(c[at.qty]), cost: at.cost < 0 ? undefined : number(c[at.cost]) })).filter((r) => r.sym && r.qty > 0);
+    }
+    throw new Error("No ticker and quantity columns found in this file.");
+  }
+  function importPositions(text) {
+    const known = new Map(A.universe().map((a) => [a.symbol.toUpperCase(), a.symbol])), bare = new Map(); for (const s of known.values()) { const b = s.split(".")[0].toUpperCase(); if (!bare.has(b)) bare.set(b, s); }
+    const pos = readPos(), missing = [], found = []; for (const r of parsePositions(text)) { const s = known.get(r.sym) || bare.get(r.sym.split(/[.:\s]/)[0]); if (!s) { missing.push(r.sym); continue; } if (!found.includes(s)) found.push(s); pos[s] = { qty: r.qty, cost: r.cost > 0 ? r.cost : undefined }; }
+    const out = $("import-note"); out.hidden = false; if (!found.length) { out.textContent = T("None of the tickers in this file is among the assets on file: {list}.", { list: missing.slice(0, 12).join(", ") }); return; }
+    const use = found.slice(0, window.PA_CONFIG.maxAssets); F.store.set(HOLD, JSON.stringify(pos)); A.state.symbols = use; A.state.weights = Object.fromEntries(use.map((s) => [s, 100 / use.length])); A.state.pair = null;
+    out.textContent = T("Imported {n} positions.", { n: use.length }) + (missing.length ? " " + T("Not on file: {list}.", { list: missing.slice(0, 12).join(", ") }) : "") + (found.length > use.length ? " " + T("Only the first {n} fit in the mix.", { n: use.length }) : "");
+    A.buildWeights(); A.loadDataset("morph").then(() => { holdings(A.last); if (!$("holdings-apply").disabled) $("holdings-apply").click(); });
+  }
+
+  // ----------------------------------------------------------- all metrics
+  function details(res) {
+    const r = res.report, cols = ["Portfolio", ...r.assets], lv = level(), P2 = (v) => pct(v, 2), N2 = (v) => num(v), groups = [
+      ["Return", [["cagr", T("Return a year (CAGR)"), P2], ["total_return", T("Total return"), P2], ["best_period", T("Best day"), P2], ["hit_rate", T("Positive days"), (v) => pct(v, 1)]]],
+      ["Risk", [["volatility", T("Volatility"), P2], ["max_drawdown", T("Worst fall"), P2], ["var_historical", T("VaR {lv}%, historical", { lv }), P2], ["cvar_historical", T("CVaR {lv}%, historical", { lv }), P2], ["var_gaussian", T("VaR {lv}%, Gaussian", { lv }), P2], ["var_cornish_fisher", T("VaR {lv}%, Cornish-Fisher", { lv }), P2], ["worst_period", T("Worst day"), P2], ["skewness", T("Skewness"), N2], ["excess_kurtosis", T("Excess kurtosis"), N2]]],
+      ["Risk-adjusted", [["sharpe", T("Sharpe ratio"), N2], ["sharpe_ci", T("Sharpe, 95% interval"), null], ["sortino", T("Sortino ratio"), N2], ["calmar", T("Calmar ratio"), N2]]]], bs = res.benchmarkSummary, withBench = bs && !r.assets.includes(res.benchmarkName), rows = [];
+    const all = cols.map((c) => r.summary[c]).concat(withBench ? [bs] : []);
+    for (const [g, list] of groups) { rows.push(el("tr", { class: "group" }, [el("th", { colspan: all.length + 1, scope: "rowgroup", text: T(g) })])); for (const [k, name, f] of list) rows.push(el("tr", null, [el("th", { scope: "row" }, [name + " ", A.infoButton(k === "sharpe_ci" ? "sharpe" : k)]), ...all.map((s) => td(f ? f(s[k]) : num(s.sharpe_low, 1) + " – " + num(s.sharpe_high, 1)))])); }
+    if (r.benchmark) { rows.push(el("tr", { class: "group" }, [el("th", { colspan: all.length + 1, scope: "rowgroup", text: T("Against {bench}", { bench: res.benchmarkName }) })])); for (const [k, name, f] of [["beta", T("Beta"), N2], ["alpha", T("Alpha"), (v) => signed(v, 2)], ["tracking_error", T("Tracking error"), P2], ["information_ratio", T("Information ratio"), N2], ["bench_correlation", T("Correlation"), N2]]) rows.push(el("tr", null, [el("th", { scope: "row" }, [name + " ", A.infoButton(k)]), td(f(r.benchmark[k === "bench_correlation" ? "correlation" : k])), ...all.slice(1).map(() => td(""))])); }
+    rows.push(el("tr", { class: "group" }, [el("th", { colspan: all.length + 1, scope: "rowgroup", text: T("Diversification") })]), el("tr", null, [el("th", { scope: "row" }, [T("Diversification ratio") + " ", A.infoButton("diversification_ratio")]), td(num(r.risk.diversification_ratio)), ...all.slice(1).map(() => td(""))]));
+    table("metrics-table", [T("Metric"), T("Portfolio"), ...r.assets.map((a, j) => [key(A.assetColor(j)), a]), ...(withBench ? [res.benchmarkName] : [])], rows);
+  }
+
+  // ---------------------------------------------------------------- wiring
+  const TABS = { overview, risk, optimize, backtest, stress, factors, projection, holdings, details };
   window.PASections = {
-    riskModels: riskModels, blackLitterman: blackLitterman, backtest: backtest, stress: stress, factors: factors, holdings: holdings,
-    bind: function (A) {
-      bindBL(A);
-      A.$("var-model").addEventListener("change", function () { var r = window.PAApp.last(); if (r) riskModels(A, r, { animate: false }); });
-      ["bt-lookback", "bt-rebalance", "bt-cost"].forEach(function (id) {
-        A.$(id).addEventListener("change", function () { var r = window.PAApp.last(); if (r) backtest(A, r, { reveal: true }); });
-      });
-      A.$("factor-region").addEventListener("change", function () { var r = window.PAApp.last(); if (r) factors(A, r, { animate: true }); });
-    }
+    init(app) {
+      A = app; C = A.charts; const plot = (id, opts) => { C[id] = new Kit.Plot($(id), opts || {}); }, rows = (id, opts) => { C[id] = new Kit.Rows($(id), opts || {}); };
+      rows("chart-risk", { legend: $("legend-risk") }); plot("chart-dist", { legend: $("legend-dist") }); plot("chart-var", { time: true, legend: $("legend-var") }); plot("chart-rolling", { time: true, legend: $("legend-rolling") });
+      plot("chart-frontier", { legend: $("legend-frontier") }); plot("chart-map", { legend: $("legend-map") }); rows("chart-bl", { legend: $("legend-bl") });
+      plot("chart-bt", { time: true, legend: $("legend-bt") }); rows("chart-ci"); plot("chart-bt-weights", { time: true, legend: $("legend-btw") });
+      rows("chart-stress", { legend: $("legend-stress") }); plot("chart-path", {}); rows("chart-factors", { legend: $("legend-factors") }); plot("chart-mc", { legend: $("legend-mc") });
+      const on = (id, fn, ev = "change") => $(id).addEventListener(ev, () => { if (A.last) fn($(id).value); });
+      on("var-model", () => varModels(A.last, "morph")); for (const b of $("rolling-view").children) b.addEventListener("click", () => { A.state.roll = b.dataset.roll; if (A.last) rolling(A.last, "morph"); });
+      for (const id of ["bt-lookback", "bt-rebalance", "bt-cost"]) on(id, () => backtest(A.last, "morph")); on("factor-region", () => factors(A.last, "morph"));
+      on("risk-dial", (v) => { dial = Number(v) / 100; frontierChart(A.last, "none"); }, "input"); $("frontier-reset").addEventListener("click", () => C["chart-frontier"].resetView());
+      $("bl-add").addEventListener("click", () => { if (!A.last) return; const a = A.last.report.assets; viewList.push({ type: "absolute", asset: a[Math.min(viewList.length, a.length - 1)], versus: a[1] || a[0], value: 0.08, confidence: 0.5 }); views(A.last, "morph"); }); on("bl-ref", () => views(A.last, "morph")); on("bl-delta", () => views(A.last, "morph"));
+      on("mc-amount", (v) => { A.state.mc.amount = Math.max(1, Number(v) || 10000); projection(A.last, "morph"); }); on("mc-years", (v) => { A.state.mc.years = Number(v); projection(A.last, "reveal"); }); on("mc-block", (v) => { A.state.mc.block = Number(v); projection(A.last, "morph"); });
+      on("mc-return", (v) => { A.state.mc.ret = Number(v) / 100; projection(A.last, "none"); }, "input"); $("mc-history").addEventListener("click", () => { A.state.mc.ret = null; $("mc-return").blur(); if (A.last) projection(A.last, "morph"); }); $("mc-play").addEventListener("click", () => { A.state.mc.seed++; if (A.last) projection(A.last, "reveal"); });
+      $("positions-file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) f.text().then(importPositions).catch((err) => { $("import-note").hidden = false; $("import-note").textContent = T(err.message); }); e.target.value = ""; });
+    },
+    /* Returns a promise when the tab has to wait for a file. */
+    render(tab, res, how) { return TABS[tab](res, how); },
+    /* While a period is being dragged: only what can keep up. */
+    live(tab, res) { if (tab === "risk") rolling(res, "none"); },
+    translated() { /* every text is rebuilt at the next render */ },
+    parsePositions
   };
 })();

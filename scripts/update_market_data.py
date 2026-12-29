@@ -3,7 +3,7 @@
     python scripts/update_market_data.py --out market-data            # live, from Yahoo Finance
     python scripts/update_market_data.py --out docs/dev-data --simulate  # offline, simulated prices
 
-Runs every 30 minutes in .github/workflows/update-data.yml. Exits with code 1
+Runs several times a day in .github/workflows/update-data.yml. Exits with code 1
 if no asset could be refreshed (the previous data is then left untouched).
 Writes `ok`, `total` and `health` (percent of assets refreshed) to $GITHUB_OUTPUT
 so the workflow can open an issue when the source is failing.

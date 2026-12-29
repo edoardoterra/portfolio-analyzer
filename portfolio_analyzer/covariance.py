@@ -15,12 +15,12 @@ import numpy as np
 from .metrics import PERIODS_PER_YEAR
 
 
-def sample_covariance(returns: np.ndarray, periods_per_year: int = PERIODS_PER_YEAR) -> np.ndarray:
+def sample_covariance(returns: np.ndarray, periods_per_year: float = PERIODS_PER_YEAR) -> np.ndarray:
     """Annualized sample covariance (ddof = 1) of a T x N array of returns."""
     return np.cov(np.asarray(returns, dtype=float), rowvar=False, ddof=1).reshape(returns.shape[1], -1) * periods_per_year
 
 
-def ledoit_wolf(returns: np.ndarray, periods_per_year: int = PERIODS_PER_YEAR) -> tuple[np.ndarray, float]:
+def ledoit_wolf(returns: np.ndarray, periods_per_year: float = PERIODS_PER_YEAR) -> tuple[np.ndarray, float]:
     """Ledoit-Wolf shrinkage towards the constant-correlation matrix.
 
     Ledoit and Wolf (2004), "Honey, I shrunk the sample covariance matrix".
@@ -35,7 +35,7 @@ def ledoit_wolf(returns: np.ndarray, periods_per_year: int = PERIODS_PER_YEAR) -
     if t < 2:
         raise ValueError("Ledoit-Wolf needs at least two observations.")
     x = x - x.mean(axis=0)
-    s = x.T @ x / t                                  # sample covariance, divided by T
+    s = x.T @ x / t  # sample covariance, divided by T
     var = np.diag(s).copy()
     sd = np.sqrt(var)
     if n == 1:
@@ -52,7 +52,7 @@ def ledoit_wolf(returns: np.ndarray, periods_per_year: int = PERIODS_PER_YEAR) -
     pi_hat = pi_mat.sum()
 
     # rho: asymptotic covariances between the entries of the target and of s.
-    theta = (x ** 3).T @ x / t - var[:, None] * s     # theta[i, j] = E[(x_i^2 - s_ii)(x_i x_j - s_ij)]
+    theta = (x ** 3).T @ x / t - var[:, None] * s  # theta[i, j] = E[(x_i^2 - s_ii)(x_i x_j - s_ij)]
     rho_off = 0.0
     for i in range(n):
         for j in range(n):
@@ -67,7 +67,7 @@ def ledoit_wolf(returns: np.ndarray, periods_per_year: int = PERIODS_PER_YEAR) -
     return (delta * target + (1 - delta) * s) * periods_per_year, float(delta)
 
 
-def estimate(returns: np.ndarray, method: str = "sample", periods_per_year: int = PERIODS_PER_YEAR) -> np.ndarray:
+def estimate(returns: np.ndarray, method: str = "sample", periods_per_year: float = PERIODS_PER_YEAR) -> np.ndarray:
     """Annualized covariance with the chosen estimator: 'sample' or 'ledoit_wolf'."""
     if method == "sample":
         return sample_covariance(returns, periods_per_year)

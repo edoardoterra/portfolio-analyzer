@@ -19,6 +19,8 @@ import math
 import numpy as np
 from scipy.stats import norm
 
+from .metrics import PERIODS_PER_YEAR
+
 MODELS = ("historical", "gaussian", "ewma", "garch")
 MODEL_NAMES = {"historical": "Historical", "gaussian": "Gaussian", "ewma": "EWMA", "garch": "GARCH(1,1)"}
 
@@ -26,6 +28,7 @@ MODEL_NAMES = {"historical": "Historical", "gaussian": "Gaussian", "ewma": "EWMA
 # --------------------------------------------------------------------------- #
 # Volatility models
 # --------------------------------------------------------------------------- #
+
 
 def ewma_variance(returns: np.ndarray, lam: float = 0.94, init: int = 30) -> np.ndarray:
     """One-step-ahead variance forecasts: s2[t] uses returns up to t - 1.
@@ -53,7 +56,7 @@ def _garch_loglik(e: np.ndarray, v: float, alpha: float, persistence: float) -> 
     return ll
 
 
-def garch_fit(returns: np.ndarray) -> dict:
+def garch_fit(returns: np.ndarray, periods_per_year: float = PERIODS_PER_YEAR) -> dict:
     """GARCH(1,1) by Gaussian maximum likelihood with variance targeting.
 
     e[t] = r[t] - mean(r);  s2[t+1] = omega + alpha e[t]^2 + beta s2[t];
@@ -89,7 +92,7 @@ def garch_fit(returns: np.ndarray) -> dict:
             if da < 1e-5 and dp < 1e-6:
                 break
     return {"mu": mu, "omega": v * (1 - p), "alpha": a, "beta": p - a, "persistence": p,
-            "long_run_vol": math.sqrt(v * 252), "loglik": float(best)}
+            "long_run_vol": math.sqrt(v * periods_per_year), "loglik": float(best)}
 
 
 def garch_variance(returns: np.ndarray, params: dict, s2_start: float | None = None) -> np.ndarray:
@@ -106,8 +109,9 @@ def garch_variance(returns: np.ndarray, params: dict, s2_start: float | None = N
 # VaR forecasts
 # --------------------------------------------------------------------------- #
 
+
 def var_forecasts(returns: np.ndarray, level: float = 0.95, window: int = 250, garch_min: int = 500,
-                  refit: int = 250, lam: float = 0.94) -> dict:
+                  refit: int = 250, lam: float = 0.94, periods_per_year: float = PERIODS_PER_YEAR) -> dict:
     """VaR forecast for each day t (as a positive loss), from data up to t - 1. NaN where unavailable."""
     r = np.asarray(returns, dtype=float)
     n = len(r)
@@ -121,7 +125,7 @@ def var_forecasts(returns: np.ndarray, level: float = 0.95, window: int = 250, g
 
     s2 = ewma_variance(r, lam)
     out["ewma"][1:] = -z * np.sqrt(s2[1:n])
-    out["ewma"][:window] = np.nan      # same start as the window models
+    out["ewma"][:window] = np.nan  # same start as the window models
 
     # GARCH: fitted on r[:garch_min], then re-fitted every `refit` days on all data so far.
     # The variance recursion runs without a break; new parameters apply from the refit day on.
@@ -130,13 +134,13 @@ def var_forecasts(returns: np.ndarray, level: float = 0.95, window: int = 250, g
            "gaussian": -(float(np.mean(r[n - window:])) + z * float(np.std(r[n - window:], ddof=1))) if n >= window else math.nan,
            "ewma": -z * math.sqrt(s2[n]), "garch": math.nan}
     if n > garch_min:
-        params = garch_fit(r[:garch_min])
+        params = garch_fit(r[:garch_min], periods_per_year)
         fits.append({"date_index": garch_min, **params})
         g = params["omega"] / (1 - params["persistence"])
         for t in range(n):
             if t >= garch_min:
                 if t > garch_min and (t - garch_min) % refit == 0:
-                    params = garch_fit(r[:t])
+                    params = garch_fit(r[:t], periods_per_year)
                     fits.append({"date_index": t, **params})
                 out["garch"][t] = -(params["mu"] + z * math.sqrt(g))
             e = r[t] - params["mu"]
@@ -148,6 +152,7 @@ def var_forecasts(returns: np.ndarray, level: float = 0.95, window: int = 250, g
 # --------------------------------------------------------------------------- #
 # Backtests
 # --------------------------------------------------------------------------- #
+
 
 def _xlogy(x: float, y: float) -> float:
     return 0.0 if x == 0 else x * math.log(y)
@@ -206,14 +211,14 @@ def traffic_light(breaches: int, n: int, p: float) -> str:
 
 
 def var_backtest(returns: np.ndarray, level: float = 0.95, start: int = 0, window: int = 250,
-                 garch_min: int = 500, refit: int = 250) -> dict:
+                 garch_min: int = 500, refit: int = 250, periods_per_year: float = PERIODS_PER_YEAR) -> dict:
     """Forecasts of every model and their backtests on the days from ``start`` on.
 
     All models are evaluated on the same days: the first day where every model
     has a forecast, and not before ``start``.
     """
     r = np.asarray(returns, dtype=float)
-    fc = var_forecasts(r, level, window, garch_min, refit)
+    fc = var_forecasts(r, level, window, garch_min, refit, periods_per_year=periods_per_year)
     first = max(start, window, garch_min)
     if len(r) - first < 100:
         raise ValueError("The VaR backtest needs at least 100 days after the first two years of data.")

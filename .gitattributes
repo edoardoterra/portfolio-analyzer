@@ -1,0 +1,6 @@
+# GitHub leaves docs/ out of the language statistics, but here it holds the dashboard's code.
+docs/** linguist-documentation=false linguist-detectable
+docs/vendor/** linguist-vendored
+docs/js/sample-data.js linguist-generated
+*.woff2 binary
+*.png binary

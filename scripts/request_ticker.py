@@ -36,7 +36,8 @@ def main() -> int:
         ok, msg = market.add_custom(args.out, symbol, issue=issue["number"])
     args.reply.write_text(msg + "\n", encoding="utf-8")
     print(("ADDED " if ok else "REJECTED ") + msg)
-    Path(os.environ.get("GITHUB_OUTPUT", os.devnull)).open("a").write(f"added={'true' if ok else 'false'}\n")
+    with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as fh:
+        fh.write(f"added={'true' if ok else 'false'}\n")
     return 0
 
 

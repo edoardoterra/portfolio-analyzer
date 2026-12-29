@@ -24,7 +24,7 @@
     });
   }
 
-  /* The manifest changes every 30 minutes; a one-minute cache key keeps it fresh. */
+  /* The manifest changes several times a day; a one-minute cache key keeps it fresh. */
   function loadManifest() {
     return getJSON(BASE + "manifest.json?v=" + Math.floor(Date.now() / 60000)).then(function (m) {
       if (!m || !Array.isArray(m.assets)) throw new Error("Malformed manifest");
@@ -35,8 +35,8 @@
   }
 
   /* Daily history for one symbol. History files change once a day, so the
-     cache key is the time they were fetched. The latest quote (every 30 min)
-     is merged in, so the last point is never older than the manifest. */
+     cache key is the time they were fetched. The latest quote is
+     merged in, so the last point is never older than the manifest. */
   function history(symbol) {
     var a = bySymbol[symbol];
     if (!a || !a.history_fetched_at) return Promise.reject(new Error("No history for " + symbol));

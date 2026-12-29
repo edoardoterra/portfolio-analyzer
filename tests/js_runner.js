@@ -58,11 +58,20 @@ if (command === "analyze") {
   out = {
     returns: sim.returns,
     drawdown: E.drawdownSeries(sim.returns),
-    rolling_vol: E.rollingVolatility(sim.returns, opts.window),
-    rolling_sharpe: E.rollingSharpe(sim.returns, opts.window, opts.rf),
+    rolling_vol: E.rollingVolatility(sim.returns, opts.window, opts.P),
+    rolling_sharpe: E.rollingSharpe(sim.returns, opts.window, opts.rf, opts.P),
   };
+} else if (command === "rescale") {
+  const rp = E.simulate(sliced, E.normalizeWeights(opts.weights, sliced.assets), "monthly").returns;
+  const P = E.periodsPerYear(sliced.dates);
+  const mc = E.monteCarlo(rp, { years: 2, paths: 400, block: 20, P, expectedReturn: opts.expected });
+  out = { P, scaled: E.rescaleGrowth(rp, opts.expected, P), median: mc.median_terminal, bands: mc.bands,
+          sorted_ok: mc.sorted.every((c) => c.every((v, i) => i === 0 || c[i - 1] <= v)) };
+} else if (command === "qp") {
+  const w = E.solveQP(opts.A, opts.b, opts.cap);
+  out = { w, gradient: E.solveQPGradient(opts.A, opts.b, opts.cap) };
 } else if (command === "lw") {
-  out = M.ledoitWolf(E.assetReturns(sliced));
+  out = M.ledoitWolf(E.assetReturns(sliced), opts.P);
 } else if (command === "backtest") {
   const ar = E.assetReturns(sliced);
   const target = E.normalizeWeights(opts.weights, sliced.assets);
@@ -70,7 +79,8 @@ if (command === "analyze") {
   out = { start: res.start, end: res.end, observations: res.observations, strategies: {} };
   for (const [k, v] of Object.entries(res.strategies)) {
     out.strategies[k] = { cagr: v.cagr, volatility: v.volatility, sharpe: v.sharpe, max_drawdown: v.max_drawdown,
-                          turnover: v.turnover, returns: v.returns, last_weights: v.weights[v.weights.length - 1][1] };
+                          turnover: v.turnover, sharpe_low: v.sharpe_low, sharpe_high: v.sharpe_high,
+                          sharpe_diff_low: v.sharpe_diff_low, sharpe_diff_high: v.sharpe_diff_high, returns: v.returns, last_weights: v.weights[v.weights.length - 1][1] };
   }
 } else if (command === "varbt") {
   const target = E.normalizeWeights(opts.weights, sliced.assets);
@@ -80,7 +90,7 @@ if (command === "analyze") {
           forecasts: Object.fromEntries(Object.entries(res.forecasts).map(([k, v]) => [k, v.map((x) => (x === x ? x : null))])) };
 } else if (command === "frontier") {
   const ar = E.assetReturns(sliced);
-  const m = E.annualizedMoments(ar);
+  const m = E.annualizedMoments(ar, E.periodsPerYear(sliced.dates));
   out = E.frontier(m.mu, m.cov, opts.maxWeight, opts.rfA, 40).map((p) => ({ return: p.return, volatility: p.volatility }));
 }
 process.stdout.write(JSON.stringify(out));

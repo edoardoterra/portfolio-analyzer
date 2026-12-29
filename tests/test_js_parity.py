@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from portfolio_analyzer import analysis, data, metrics, optimize, portfolio
+from portfolio_analyzer import analysis, data, metrics, optimize, portfolio, simulation
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "examples" / "sample_prices.csv"
@@ -50,7 +50,8 @@ SCENARIOS = [
     dict(weights={"EQUITY": 1, "BONDS": 1, "COMMODITY": 0, "GROWTH": 2}, rebalance="none", rf=0.0, benchmark="EQUITY"),
     dict(weights={"EQUITY": 0.25, "BONDS": 0.25, "COMMODITY": 0.25, "GROWTH": 0.25}, rebalance="quarterly",
          rf=0.035, level=0.99, start="2022-03-01", end="2024-06-28", maxWeight=0.5),
-    dict(weights={"BONDS": 0.7, "GROWTH": 0.3}, rebalance="daily", rf=0.01, benchmark="GROWTH", maxWeight=0.6),
+    dict(weights={"BONDS": 0.7, "GROWTH": 0.3}, rebalance="daily", rf=0.01, benchmark="GROWTH", maxWeight=0.6,
+         estimator="sample"),
 ]
 
 
@@ -58,7 +59,7 @@ SCENARIOS = [
 def test_full_report_matches(opts):
     prices = data.load_prices(SAMPLE, opts.get("start"), opts.get("end"))
     py = analysis.analyze(prices, opts["weights"], opts["rebalance"], opts["rf"], opts.get("level", 0.95),
-                          opts.get("benchmark"), opts.get("maxWeight", 1.0))
+                          opts.get("benchmark"), opts.get("maxWeight", 1.0), opts.get("estimator", "ledoit_wolf"))
     js = run_js("analyze", **opts)
 
     py_opt, js_opt = py.pop("optimal"), js.pop("optimal")
@@ -68,13 +69,8 @@ def test_full_report_matches(opts):
             assert math.isclose(py["summary"][col].pop(key), js["summary"][col].pop(key), rel_tol=1e-7)
     assert_close(py, js)
 
-    # Closed-form or convex problems: tight tolerance on weights.
-    for name in ("min_variance", "risk_parity"):
-        assert_close(py_opt[name], js_opt[name], f"optimal.{name}", rel=1e-5, abs_=1e-6)
-    # Max Sharpe: SLSQP vs golden-section search along the frontier.
-    assert math.isclose(py_opt["max_sharpe"]["sharpe"], js_opt["max_sharpe"]["sharpe"], rel_tol=1e-6, abs_tol=1e-9)
-    for a, w in py_opt["max_sharpe"]["weights"].items():
-        assert abs(w - js_opt["max_sharpe"]["weights"][a]) < 2e-3
+    # Same algorithms in both languages, so the optimized weights agree too.
+    assert_close(py_opt, js_opt, "optimal", rel=1e-8, abs_=1e-9)
 
 
 def test_series_match():
@@ -89,10 +85,46 @@ def test_series_match():
     np.testing.assert_allclose(js["rolling_sharpe"], portfolio.rolling_sharpe(rp, 63, 0.02), rtol=1e-7)
 
 
+def test_calendar_and_expected_return_match():
+    prices = data.load_prices(SAMPLE)
+    w = {"EQUITY": 0.5, "BONDS": 0.2, "COMMODITY": 0.1, "GROWTH": 0.2}
+    ppy = metrics.observed_periods_per_year(prices.index)
+    rp, _ = portfolio.simulate(prices, w, "monthly")
+    js = run_js("rescale", weights=w, expected=0.05)
+    assert js["P"] == pytest.approx(ppy, rel=1e-12)
+    scaled = pd.Series(js["scaled"])
+    assert metrics.cagr(scaled, ppy) == pytest.approx(0.05, abs=1e-12)
+    # One "path" that replays the history in order must compound at the expected return in Python too.
+    paths = simulation.bootstrap_paths(rp, 1, n_paths=3, block=len(rp), periods_per_year=len(rp), expected_return=0.05)
+    assert paths[0, -1] == pytest.approx(1.05, rel=1e-12)
+    assert js["sorted_ok"]
+    assert js["bands"]["5"][-1] < js["median"] < js["bands"]["95"][-1]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_active_set_solver_is_optimal(seed):
+    """The browser's exact QP solver against its gradient fallback and SciPy."""
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(2, 11))
+    x = rng.normal(0, 0.01, (n + 40, n))
+    cov = np.cov(x, rowvar=False).reshape(n, n) * 252
+    b = np.zeros(n) if seed % 2 else rng.normal(0, 0.05, n)
+    cap = 1.0 if seed < 2 else min(1.0, 1 / n + 0.15)
+    js = run_js("qp", A=cov.tolist(), b=b.tolist(), cap=cap)
+
+    def objective(w):
+        return 0.5 * w @ cov @ w - b @ w
+    best = optimize._solve(objective, n, cap)
+    w = np.array(js["w"])
+    assert w.min() >= 0 and w.max() <= cap + 1e-12 and w.sum() == pytest.approx(1, abs=1e-12)
+    assert objective(w) <= objective(best) + 1e-10
+    assert objective(w) <= objective(np.array(js["gradient"])) + 1e-10
+
+
 def test_frontier_points_are_efficient():
     """Every JS frontier point must match SciPy's minimum variance for its return."""
     prices = data.load_prices(SAMPLE)
-    mu, cov = portfolio.annualized_moments(data.simple_returns(prices))
+    mu, cov = portfolio.annualized_moments(data.simple_returns(prices), metrics.observed_periods_per_year(prices.index))
     cap = 0.6
     js = run_js("frontier", maxWeight=cap, rfA=0.02)
     assert len(js) >= 10
@@ -129,6 +161,7 @@ def test_currency_conversion_matches(tmp_path, currency, base):
     days = pd.bdate_range("2023-01-02", periods=300)
     prices = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 300))), index=days)
     # FX series with gaps and a later start, to exercise the forward fill
+
     def fx(level, drop):
         s = pd.Series(level * np.exp(np.cumsum(rng.normal(0, 0.004, 300))), index=days)
         return s.drop(s.index[drop])

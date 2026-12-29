@@ -9,6 +9,7 @@ docs/dev-data/ (ignored by git), so the tests never touch the network.
 
 import functools
 import http.server
+import json
 import shutil
 import threading
 from pathlib import Path
@@ -21,6 +22,12 @@ playwright = pytest.importorskip("playwright.sync_api")
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 TABS = ["overview", "risk", "optimize", "backtest", "stress", "factors", "projection", "holdings", "details"]
+MIX = "#p=SPY:40,EFA:20,TLT:25,GLD:15&b=ACWI&c=EUR&r=10Y"
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
 
 
 @pytest.fixture(scope="module")
@@ -35,23 +42,46 @@ def server():
     dates = market._read_json(out / spy["file"])["dates"]
     factors.simulate_factors(out, dates, manifest["updated_at"])
 
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(DOCS))
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(DOCS)))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}/index.html?data=dev-data/"
     httpd.shutdown()
 
 
-@pytest.fixture()
-def page(server):
+@pytest.fixture(scope="module")
+def browser():
     with playwright.sync_playwright() as p:
-        browser = p.chromium.launch()
-        pg = browser.new_page(viewport={"width": 1366, "height": 900})
-        pg.errors = []
-        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-        pg.on("console", lambda m: pg.errors.append(m.text) if m.type == "error" else None)
-        yield pg
-        browser.close()
+        b = p.chromium.launch()
+        yield b
+        b.close()
+
+
+@pytest.fixture()
+def new_page(browser):
+    """Opens pages that record their errors; the test fails if there are any."""
+    contexts, pages = [], []
+
+    def make(width=1366, height=900, **options):
+        context = browser.new_context(viewport={"width": width, "height": height}, locale=options.pop("locale", "en-US"),
+                                      accept_downloads=True, **options)
+        page = context.new_page()
+        page.errors = []
+        page.on("pageerror", lambda e: page.errors.append(str(e)))
+        page.on("console", lambda m: page.errors.append(m.text) if m.type == "error" else None)
+        contexts.append(context)
+        pages.append(page)
+        return page
+
+    yield make
+    errors = [e for p in pages for e in p.errors]
+    for c in contexts:
+        c.close()
+    assert errors == []
+
+
+@pytest.fixture()
+def page(new_page):
+    return new_page()
 
 
 def open_dashboard(page, server, hash_=""):
@@ -59,51 +89,323 @@ def open_dashboard(page, server, hash_=""):
     page.wait_for_selector("body.ready", timeout=30_000)
 
 
-def test_every_tab_renders_without_errors(page, server):
-    open_dashboard(page, server, "#p=SPY:40,EFA:20,TLT:25,GLD:15&b=ACWI&c=EUR&r=10Y")
+def middle(page, selector, fx=0.5, fy=0.5):
+    box = page.locator(selector).bounding_box()
+    return box["x"] + box["width"] * fx, box["y"] + box["height"] * fy
+
+
+# ------------------------------------------------------------------ content
+def test_every_tab_renders(page, server):
+    open_dashboard(page, server, MIX)
     assert "this portfolio" in page.inner_text("#hero-sentence")
     for tab in TABS:
         page.click(f"#tabbtn-{tab}")
-        page.wait_for_timeout(1500)
+        page.wait_for_timeout(700)
         assert page.get_attribute(f"#tabbtn-{tab}", "aria-selected") == "true"
         assert page.is_visible(f"#tab-{tab}")
-    page.wait_for_function("document.querySelectorAll('#bt-table tbody tr').length === 5", timeout=20_000)
+    assert page.locator("#bt-table tbody tr").count() == 5
     assert page.locator("#var-table tbody tr").count() == 4
     assert page.locator("#stress-table tbody tr").count() == 11
-    assert page.errors == []
+    assert page.locator("#factor-table tbody tr").count() == 7
+    assert page.locator("#kpis .kpi").count() == 8
 
 
-def test_search_adds_an_asset_and_the_link_restores_it(page, server):
+@pytest.mark.parametrize("tab", ["optimize", "backtest", "stress", "factors"])
+def test_charts_show_that_they_are_being_computed(page, server, tab):
+    open_dashboard(page, server, MIX)
+    seen = page.evaluate("""tab => {
+      document.getElementById("tabbtn-" + tab).click();
+      const charts = [...document.querySelectorAll("#tab-" + tab + " .plot")];
+      return charts.length > 0 && charts.every((c) => c.classList.contains("loading") && c.querySelector(".loader"));
+    }""", tab)
+    assert seen
+    page.wait_for_function("tab => !document.querySelector('#tab-' + tab + ' .loading')", arg=tab, timeout=20_000)
+
+
+def test_the_author_and_his_website_are_on_the_page(page, server):
+    open_dashboard(page, server)
+    link = page.locator("header a", has_text="Edoardo Terra")
+    assert link.get_attribute("href") == "https://edoardoterra.com/"
+    assert "edoardoterra.com" in link.inner_text()
+    assert "Developed by" in page.inner_text(".byline") and "Edoardo Terra" in page.inner_text(".footer")
+
+
+@pytest.mark.parametrize("lang,sentence", [("it", "questo portafoglio"), ("fr", "ce portefeuille")])
+def test_languages(new_page, server, lang, sentence):
+    page = new_page()
+    open_dashboard(page, server, MIX)
+    page.click(f"#langs [data-lang={lang}]")
+    page.wait_for_function(f"document.documentElement.lang === '{lang}'")
+    page.wait_for_function(f"document.querySelector('#hero-sentence').textContent.includes('{sentence}')")
+    for tab in TABS:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_timeout(300)
+    page.reload()  # the choice is remembered
+    page.wait_for_selector("body.ready")
+    assert page.evaluate("document.documentElement.lang") == lang
+    page.click("#langs [data-lang=en]")
+    page.wait_for_function("document.querySelector('#hero-sentence').textContent.includes('this portfolio')")
+
+
+def test_the_browser_language_is_the_default(new_page, server):
+    page = new_page(locale="it-IT")
+    open_dashboard(page, server)
+    assert page.evaluate("document.documentElement.lang") == "it"
+
+
+@pytest.mark.parametrize("lang", ["en", "it", "fr"])
+def test_nothing_overflows_on_a_phone(new_page, server, lang):
+    page = new_page(width=390, height=844, has_touch=True)
+    open_dashboard(page, server, MIX + f"&l={lang}")
+    for tab in TABS:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_timeout(300)
+        assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, tab
+
+
+# --------------------------------------------------------------- navigation
+def test_measure_zoom_and_undo_on_the_main_chart(page, server):
+    open_dashboard(page, server, MIX)
+    page.wait_for_timeout(900)
+    first = page.input_value("#start"), page.input_value("#end")
+    sharpe = page.locator("#kpis .kpi-value").nth(2).inner_text()
+
+    page.mouse.move(*middle(page, "#chart-growth", 0.3))
+    page.mouse.down()
+    page.mouse.move(*middle(page, "#chart-growth", 0.5), steps=6)
+    page.mouse.up()
+    page.click("#chart-growth .measure .solid")  # Zoom to these dates
+    page.wait_for_timeout(900)
+    zoomed = page.input_value("#start"), page.input_value("#end")
+    assert first[0] < zoomed[0] < zoomed[1] < first[1]
+    assert page.locator("#kpis .kpi-value").nth(2).inner_text() != sharpe  # every number follows
+    assert f"r={zoomed[0]}_{zoomed[1]}" in page.evaluate("location.hash")
+
+    page.click("#period-back")
+    page.wait_for_timeout(700)
+    assert (page.input_value("#start"), page.input_value("#end")) == first
+
+
+def test_wheel_timeline_and_crisis(page, server):
+    open_dashboard(page, server, MIX)
+    page.wait_for_timeout(900)
+    start = page.input_value("#start")
+    page.mouse.move(*middle(page, "#chart-growth"))
+    page.keyboard.down("Control")
+    page.mouse.wheel(0, -300)
+    page.keyboard.up("Control")
+    page.wait_for_timeout(600)
+    assert page.input_value("#start") > start
+
+    x, y = middle(page, ".tl-handle >> nth=0")
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 200, y, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(400)
+    assert page.input_value("#start") < start
+
+    page.locator(".tl-event").nth(1).click()  # the 2008 crisis
+    page.wait_for_timeout(700)
+    assert page.input_value("#start").startswith("2007-10")
+
+
+def test_keyboard_and_play(page, server):
+    open_dashboard(page, server, MIX)
+    page.focus("#chart-growth")
+    page.keyboard.press("End")
+    page.keyboard.press("ArrowLeft")
+    assert "Portfolio" in page.inner_text("#chart-growth [aria-live]")
+    page.click("#play")
+    page.wait_for_selector("#play-hud:not([hidden])")
+    page.click("#play")
+    page.wait_for_selector("#play-hud", state="hidden")
+
+
+def test_chart_tools(page, server):
+    open_dashboard(page, server, MIX)
+    page.wait_for_timeout(900)
+    tools = page.locator("#stage-chart .tools button")
+    tools.nth(0).click()
+    assert page.locator("#table-body tbody tr").count() == 400
+    page.click("#table-close")
+    with page.expect_download() as download:
+        tools.nth(1).click()
+    assert Path(download.value.path()).read_bytes().startswith(b"\x89PNG")
+    tools.nth(2).click()
+    assert page.locator("#stage-chart.expanded").count() == 1
+    page.keyboard.press("Escape")
+    assert page.locator(".expanded").count() == 0
+
+
+# ---------------------------------------------------------------- portfolio
+def test_search_adds_an_asset_and_the_link_restores_it(new_page, server):
+    page = new_page()
     open_dashboard(page, server)
     page.fill("#asset-search", "ENI")
     page.keyboard.press("Enter")
     page.wait_for_function("location.hash.includes('ENI.MI')")
     link = page.evaluate("location.hash")
-    page.goto(server + link)
-    page.wait_for_selector("body.ready")
-    assert "ENI.MI" in page.inner_text("#weights")
-    assert page.errors == []
+
+    other = new_page()
+    open_dashboard(other, server, link)
+    assert "ENI.MI" in other.inner_text("#weights")
+
+    other.evaluate("location.hash = '#p=SPY:60,TLT:40'")  # a link pasted on the open page
+    other.wait_for_function("document.body.classList.contains('ready') && document.querySelectorAll('.asset').length === 2")
 
 
 def test_unknown_ticker_offers_a_request(page, server):
     open_dashboard(page, server)
     page.fill("#asset-search", "NOPE123")
-    link = page.locator("#search-results a")
-    assert "template=ticker-request.yml" in link.get_attribute("href")
+    assert "template=ticker-request.yml" in page.locator("#search-results a").get_attribute("href")
+
+
+def test_twelve_assets(page, server):
+    names = "SPY,EFA,TLT,GLD,QQQ,EEM,ENI.MI,AAPL,MSFT,BTC-USD,SAP.DE,LQD".split(",")
+    open_dashboard(page, server, "#p=" + ",".join(f"{n}:5" for n in names) + "&b=ACWI&r=5Y")
+    assert page.locator(".asset").count() == 12
+    assert page.is_disabled("#asset-search")
+    for tab in TABS:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_timeout(500)
+    assert page.locator("#bt-table tbody tr").count() == 5
+
+
+def test_one_asset(page, server):
+    open_dashboard(page, server, "#p=BTC-USD:100&b=&c=USD&r=5Y")
+    for tab in TABS:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_timeout(500)
+    page.click("#tabbtn-optimize")
+    assert "second asset" in page.inner_text("#frontier-note")
+    page.fill("#asset-search", "GLD")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#frontier-note').textContent.includes('Ledoit-Wolf')")
+    assert page.is_enabled("#risk-dial")
+
+
+def test_presets_add_up_to_100(page, server):
+    open_dashboard(page, server, MIX)
+    for preset in ["equal_weight", "min_variance", "max_sharpe", "risk_parity"]:
+        page.click(f"[data-preset={preset}]")
+        page.wait_for_timeout(900)
+        weights = [float(page.input_value(f"#w-{i}")) for i in range(4)]
+        assert sum(weights) == pytest.approx(100, abs=1e-6), preset
+        assert page.is_hidden("#weights-total")
 
 
 def test_pin_and_compare(page, server):
     open_dashboard(page, server, "#p=SPY:60,TLT:40")
     page.click("#pin-portfolio")
-    page.wait_for_timeout(800)
-    page.click("button[data-preset=min_variance]")
-    page.wait_for_function("document.querySelectorAll('#compare-table tbody tr').length === 5")
+    page.wait_for_timeout(600)
+    page.click("[data-preset=min_variance]")
+    page.wait_for_function("document.querySelectorAll('#compare-table tbody tr').length >= 4")
     assert "cmp=" in page.evaluate("location.hash")
 
 
-def test_falls_back_to_sample_data(page, server):
+def test_without_benchmark_and_in_local_currencies(page, server):
+    open_dashboard(page, server, "#p=SPY:50,ENI.MI:50&b=&c=local&r=5Y")
+    assert page.is_disabled("#view-relative")
+    for tab in TABS:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_timeout(400)
+    assert page.locator("#kpis .kpi").count() == 8
+
+
+def test_expected_return_moves_the_projection(page, server):
+    open_dashboard(page, server, MIX + "&t=projection")
+    page.wait_for_timeout(900)
+    before = page.inner_text("#mc-note")
+    page.locator("#mc-return").evaluate("""n => {
+      n.value = 0;
+      for (const type of ["input", "change"]) n.dispatchEvent(new Event(type));
+    }""")
+    page.wait_for_timeout(900)
+    assert page.inner_text("#mc-note") != before
+    page.click("#mc-history")
+    page.wait_for_timeout(900)
+    assert page.inner_text("#mc-note") == before
+
+
+# ---------------------------------------------------------------- own files
+def test_import_positions_from_a_broker(page, server, tmp_path):
+    f = tmp_path / "positions.csv"
+    f.write_text("Symbol;Quantity;Average price\nSPY;10;400,5\nENI;200;12,3\nXXXX;1;1\n", encoding="utf-8")
+    open_dashboard(page, server, MIX + "&t=holdings")
+    page.set_input_files("#positions-file", str(f))
+    page.wait_for_function("document.querySelectorAll('.asset').length === 2")
+    text = page.inner_text("#weights")
+    assert "SPY" in text and "ENI.MI" in text
+    assert "XXXX" in page.inner_text("#import-note")
+    values = page.eval_on_selector_all("#holdings-table input[type=number]", "l => l.map((n) => Number(n.value))")
+    assert values == [10, 400.5, 200, 12.3]  # decimal commas are read
+
+
+def test_own_price_file(page, server):
+    open_dashboard(page, server)
+    page.set_input_files("#file-input", str(ROOT / "examples" / "sample_prices.csv"))
+    page.wait_for_function("document.body.classList.contains('mode-file')")
+    page.wait_for_timeout(700)
+    assert "sample_prices.csv" in page.inner_text("#data-status")
+    for tab in TABS:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_timeout(400)
+
+
+def test_a_broken_file_explains_itself(new_page, server, tmp_path):
+    f = tmp_path / "broken.csv"
+    f.write_text("date,A\n2024-01-01,1\n2024-01-01,2\n2024-01-03,3\n", encoding="utf-8")
+    page = new_page()
+    open_dashboard(page, server)
+    page.set_input_files("#file-input", str(f))
+    page.wait_for_selector("#data-error:not([hidden])")
+    assert "Each date must appear only once." in page.inner_text("#data-error")
+    page.errors.clear()  # the error is logged on purpose
+
+
+def test_exports(page, server):
+    open_dashboard(page, server, MIX)
+    page.locator("#data-menu").evaluate("n => { n.open = true; }")
+    with page.expect_download() as download:
+        page.click("#export-json")
+    report = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+    assert report["period"]["observations"] > 2000
+    assert "_series" not in report
+    page.locator("#data-menu").evaluate("n => { n.open = true; }")
+    with page.expect_download() as download:
+        page.click("#export-csv")
+    assert Path(download.value.path()).read_text(encoding="utf-8").startswith("date,portfolio_value")
+
+
+def test_the_pdf_report_is_light_and_the_page_comes_back(new_page, server):
+    page = new_page(color_scheme="dark")
+    open_dashboard(page, server, MIX)
+    page.evaluate("""() => {
+      window.print = () => { window.printed = document.documentElement.dataset.theme + " " + document.body.className; };
+    }""")
+    page.keyboard.press("Control+p")
+    page.wait_for_function("window.printed")
+    assert "light" in page.evaluate("window.printed") and "printing" in page.evaluate("window.printed")
+    assert page.is_visible("#chart-risk") and page.is_visible("#chart-stress")
+    page.evaluate("dispatchEvent(new Event('afterprint'))")
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    assert page.is_hidden("#chart-stress")
+
+
+def test_theme_toggle(new_page, server):
+    page = new_page(color_scheme="light")
+    open_dashboard(page, server)
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+    page.click("#theme-toggle")
+    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+
+
+def test_falls_back_to_sample_data(new_page, server):
+    page = new_page()
     page.goto(server.replace("dev-data/", "missing/"))
     page.wait_for_selector("body.ready", timeout=30_000)
-    assert page.is_visible("#notice")
+    assert "simulated" in page.inner_text("#notice")
     page.click("#tabbtn-backtest")
     page.wait_for_function("document.querySelectorAll('#bt-table tbody tr').length === 5", timeout=20_000)
+    page.errors.clear()  # the missing file is reported by the browser

@@ -126,7 +126,7 @@ def test_exchange_currency_wins(tmp_path):
 
 def test_convert_to_base_with_forward_fill():
     idx = pd.DatetimeIndex(["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"])
-    pence = pd.Series([1000.0, 1010.0, 1020.0, 1030.0], index=idx)       # GBp
+    pence = pd.Series([1000.0, 1010.0, 1020.0, 1030.0], index=idx)  # GBp
     gbpusd = pd.Series([1.25, 1.30], index=pd.DatetimeIndex(["2024-01-02", "2024-01-04"]))
     eurusd = pd.Series([1.10, 1.10], index=pd.DatetimeIndex(["2024-01-01", "2024-01-04"]))
     usd_per = market.usd_per_unit({"GBPUSD=X": gbpusd, "EURUSD=X": eurusd}, UNIVERSE["fx_usd_per"])

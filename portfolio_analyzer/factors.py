@@ -24,6 +24,8 @@ import zipfile
 import numpy as np
 import pandas as pd
 
+from .metrics import observed_periods_per_year
+
 FRENCH_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
 REGIONS = {
     "us": {"name": "United States", "five": "F-F_Research_Data_5_Factors_2x3_daily_CSV.zip",
@@ -105,7 +107,7 @@ def _inverse(a: np.ndarray) -> np.ndarray:
     return m[:, n:]
 
 
-def regression(excess: np.ndarray, factors: np.ndarray, names: list[str], periods_per_year: int = 252,
+def regression(excess: np.ndarray, factors: np.ndarray, names: list[str], periods_per_year: float = 252,
                lags: int | None = None) -> dict:
     """OLS of excess returns on factors with Newey-West (HAC) standard errors.
 
@@ -149,7 +151,8 @@ def regression(excess: np.ndarray, factors: np.ndarray, names: list[str], period
 def regress_portfolio(returns: pd.Series, factors: pd.DataFrame, names=FACTORS) -> dict:
     """Align a portfolio's daily returns with the factor table and run the regression."""
     df = pd.concat([returns.rename("port"), factors], axis=1, join="inner").dropna()
-    res = regression((df["port"] - df["RF"]).to_numpy(), df[list(names)].to_numpy(), list(names))
+    res = regression((df["port"] - df["RF"]).to_numpy(), df[list(names)].to_numpy(), list(names),
+                     observed_periods_per_year(df.index))
     res.update(start=df.index[0].strftime("%Y-%m-%d"), end=df.index[-1].strftime("%Y-%m-%d"))
     return res
 
@@ -194,6 +197,12 @@ def simulate_factors(out_dir, dates: list[str], now_iso: str, seed: int = 11) ->
     folder.mkdir(parents=True, exist_ok=True)
     for region in REGIONS:
         cols = {k: [round(float(v), 6) for v in rng.standard_normal(len(dates)) * s] for k, s in vols.items()}
+        spy = folder.parent / "history" / "SPY.json"  # the market factor follows the simulated S&P 500 fund
+        if spy.exists():
+            prices = np.asarray(json.loads(spy.read_text(encoding="utf-8"))["adjclose"], dtype=float)
+            if len(prices) == len(dates):
+                moves = np.concatenate([[0.0], prices[1:] / prices[:-1] - 1.0])
+                cols["Mkt-RF"] = [round(float(v), 6) for v in 0.9 * moves + 0.002 * rng.standard_normal(len(dates))]
         cols["RF"] = [0.00008] * len(dates)
         payload = {"region": region, "name": REGIONS[region]["name"] + " (SIMULATED)",
                    "source": "SIMULATED factors for development", "fetched_at": now_iso,

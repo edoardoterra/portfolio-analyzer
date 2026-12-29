@@ -28,6 +28,8 @@ def series(values, start="2024-01-01"):
 
 
 # --------------------------------------------------------------------- data
+
+
 def test_load_sample(prices):
     assert list(prices.columns) == ["EQUITY", "BONDS", "COMMODITY", "GROWTH"]
     assert prices.index.is_monotonic_increasing
@@ -43,8 +45,8 @@ def test_semicolon_and_missing_rows():
     ("Date,A\n2024-01-01,1\n2024-01-02,-1\n2024-01-03,2\n", "greater than zero"),
     ("Date,A\nnot-a-date,1\n2024-01-02,1\n2024-01-03,2\n", "Unreadable date"),
     ("Date,A\n2024-01-01,1\n", "At least 3"),
-    ("Date," + ",".join(f"X{i}" for i in range(9)) + "\n" + "\n".join(
-        f"2024-01-0{d}," + ",".join("1" for _ in range(9)) for d in range(1, 4)), "At most 8"),
+    ("Date," + ",".join(f"X{i}" for i in range(13)) + "\n" + "\n".join(
+        f"2024-01-0{d}," + ",".join("1" for _ in range(13)) for d in range(1, 4)), "At most 12"),
 ])
 def test_load_errors(text, message):
     with pytest.raises(data.DataError, match=message):
@@ -52,6 +54,21 @@ def test_load_errors(text, message):
 
 
 # ------------------------------------------------------------------ metrics
+
+
+def test_drawdown_episodes_known_path():
+    # 1 → 1.2 → 0.9 → 1.25 (recovered) → 1.5 → 1.35 → 1.4 (still open)
+    wealth = np.array([1, 1.2, 0.9, 1.25, 1.5, 1.35, 1.4])
+    r = series(wealth[1:] / wealth[:-1] - 1)
+    falls = metrics.drawdown_episodes(r, pd.Timestamp("2023-12-29"))
+    day = [d.strftime("%Y-%m-%d") for d in r.index]
+    assert [round(f["depth"], 10) for f in falls] == [-0.25, -0.1]
+    assert (falls[0]["peak"], falls[0]["trough"], falls[0]["recovery"]) == (day[0], day[1], day[2])
+    assert (falls[1]["peak"], falls[1]["trough"], falls[1]["recovery"]) == (day[3], day[4], None)
+    assert falls[0]["depth"] == pytest.approx(metrics.max_drawdown(r)["max_drawdown"])
+    assert metrics.drawdown_episodes(series([0.01] * 5)) == []
+
+
 def test_drawdown_known_path():
     r = series([0.1, -0.5, 0.2, 1.0])
     dd = metrics.max_drawdown(r, pd.Timestamp("2023-12-29"))
@@ -96,6 +113,8 @@ def test_benchmark_against_itself(prices):
 
 
 # ---------------------------------------------------------------- portfolio
+
+
 def test_daily_rebalance_is_weighted_sum(prices):
     w = {"EQUITY": 0.4, "BONDS": 0.3, "COMMODITY": 0.2, "GROWTH": 0.1}
     rp, _ = portfolio.simulate(prices, w, "daily")
@@ -148,6 +167,8 @@ def test_rolling_lengths(prices):
 
 
 # ---------------------------------------------------------------- optimizer
+
+
 def test_optimizer_sharpe_equals_historical_sharpe(prices, moments):
     """With daily rebalancing, optimizer Sharpe and ex-post Sharpe are the same number."""
     mu, cov = moments
@@ -198,6 +219,8 @@ def test_cap_too_low(moments):
 
 
 # --------------------------------------------------------------- simulation
+
+
 def test_bootstrap_shape_and_seed(prices):
     rp, _ = portfolio.simulate(prices, dict.fromkeys(prices.columns, 0.25))
     a = simulation.bootstrap_paths(rp, years=1, n_paths=100, seed=7)
@@ -210,6 +233,8 @@ def test_bootstrap_shape_and_seed(prices):
 
 
 # ---------------------------------------------------------------- analysis
+
+
 def test_analyze_is_strict_json(prices):
     report = analysis.analyze(prices, benchmark="EQUITY", max_weight=0.6)
     json.dumps(report, allow_nan=False)
@@ -228,3 +253,74 @@ def test_cli_writes_json(tmp_path, capsys):
 def test_cli_reports_errors(capsys):
     assert cli.main([str(SAMPLE), "--benchmark", "NOPE"]) == 2
     assert "Benchmark" in capsys.readouterr().err
+
+
+# ----------------------------------------------------------- annualization
+def _flat_growth(dates, annual=0.08):
+    """Prices that compound at exactly ``annual`` per calendar year on these dates."""
+    years = (dates - dates[0]).days.to_numpy() / 365.25
+    return pd.DataFrame({"A": 100 * (1 + annual) ** years, "B": 50 * (1 + annual) ** years}, index=dates)
+
+
+@pytest.mark.parametrize("dates", [
+    pd.date_range("2021-01-01", "2025-12-31"),                      # crypto: every day
+    pd.bdate_range("2021-01-01", "2025-12-31"),                     # weekdays
+    pd.bdate_range("2021-01-01", "2025-12-31")[::2],                # half of the days missing
+    pd.date_range("2010-01-31", "2025-12-31", freq="ME"),           # monthly prices
+])
+def test_cagr_follows_the_calendar(dates):
+    """8% a year must read 8% whatever the number of observations (252 fixed days gave 5.4% on crypto)."""
+    report = analysis.analyze(_flat_growth(dates), {"A": 1, "B": 1})
+    assert report["summary"]["Portfolio"]["cagr"] == pytest.approx(0.08, abs=1e-9)
+    years = (dates[-1] - dates[0]).days / 365.25
+    assert report["period"]["periods_per_year"] == pytest.approx((len(dates) - 1) / years)
+
+
+def test_periods_per_year_falls_back_on_short_windows():
+    assert metrics.observed_periods_per_year(pd.bdate_range("2025-01-01", periods=5)) == 252
+    assert metrics.observed_periods_per_year(pd.bdate_range("2025-01-01", periods=1)) == 252
+
+
+def test_sharpe_interval_covers_the_truth():
+    """About 95 of 100 simulated samples must contain the true Sharpe ratio."""
+    rng = np.random.default_rng(8)
+    true = 0.7
+    hits = 0
+    for _ in range(400):
+        x = pd.Series(0.01 * (true / math.sqrt(252) + rng.standard_t(6, 1000) / math.sqrt(1.5)))
+        low, high = metrics.sharpe_interval(x)
+        hits += low <= true <= high
+    assert 0.92 <= hits / 400 <= 0.98
+
+
+def test_estimator_reaches_the_optimizers(prices):
+    lw, sample = (analysis.analyze(prices, estimator=e) for e in ("ledoit_wolf", "sample"))
+    assert lw["expected"]["shrinkage"] > 0 and sample["expected"]["shrinkage"] is None
+    assert lw["optimal"]["min_variance"]["weights"] != sample["optimal"]["min_variance"]["weights"]
+    assert lw["risk"] == sample["risk"]  # descriptive risk does not depend on it
+    with pytest.raises(ValueError, match="estimator"):
+        analysis.analyze(prices, estimator="magic")
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_exact_optimizers_match_scipy(seed):
+    """The active-set solver and the tangency iteration against SciPy's SLSQP on random problems."""
+    rng = np.random.default_rng(100 + seed)
+    n = int(rng.integers(3, 12))
+    x = rng.normal(0, 0.01, (n + 60, n)) + rng.normal(0, 0.008, (n + 60, 1))
+    cov = np.cov(x, rowvar=False) * 252
+    mu = rng.normal(0.06, 0.05, n)
+    cap = 1.0 if seed % 2 else 1 / n + 0.2
+
+    w = optimize.min_variance(cov, cap)
+    slsqp = optimize._solve(lambda v: v @ cov @ v, n, cap)
+    assert w @ cov @ w <= slsqp @ cov @ slsqp + 1e-10
+    assert w.sum() == pytest.approx(1) and w.min() >= 0 and w.max() <= cap + 1e-12
+
+    def ratio(v):
+        return (v @ mu - 0.02) / math.sqrt(v @ cov @ v)
+    t = optimize.max_sharpe(mu, cov, 0.02, cap)
+    starts = [np.full(n, 1 / n), optimize._max_return_corner(mu, cap), w]
+    best = max(ratio(optimize._solve(lambda v: -ratio(v), n, cap, x0=s0)) for s0 in starts)
+    assert ratio(t) >= best - 1e-9
+    assert t.sum() == pytest.approx(1) and t.min() >= 0 and t.max() <= cap + 1e-12

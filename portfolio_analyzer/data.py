@@ -8,7 +8,7 @@ from typing import IO
 import numpy as np
 import pandas as pd
 
-MAX_ASSETS = 8
+MAX_ASSETS = 12
 
 
 class DataError(ValueError):

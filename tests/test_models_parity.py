@@ -48,13 +48,10 @@ def test_walk_forward(opts):
     assert (py["start"], py["end"], py["observations"]) == (js["start"], js["end"], js["observations"])
     for key, s in py["strategies"].items():
         j = js["strategies"][key]
-        # Fixed rules are identical; optimizers use different solvers (SLSQP vs projected gradient).
-        # Max Sharpe sits on a flat objective, so small solver differences move it more.
-        rel = 1e-9 if key in ("your_weights", "equal_weight", "risk_parity") else (2e-3 if key == "min_variance" else 1e-2)
-        for stat in ("cagr", "volatility", "sharpe", "max_drawdown", "turnover"):
-            tol = 5e-2 if (key == "max_sharpe" and stat == "turnover") else rel  # turnover adds up every small difference
-            assert math.isclose(s[stat], j[stat], rel_tol=tol, abs_tol=1e-6 if rel > 1e-6 else 1e-12), (key, stat)
-        assert np.allclose(s["weights"][-1][1], j["last_weights"], atol=1e-9 if rel < 1e-6 else 2e-2), key
+        for stat in ("cagr", "volatility", "sharpe", "max_drawdown", "turnover",
+                     "sharpe_low", "sharpe_high", "sharpe_diff_low", "sharpe_diff_high"):
+            assert math.isclose(s[stat], j[stat], rel_tol=1e-7, abs_tol=1e-9), (key, stat)
+        assert np.allclose(s["weights"][-1][1], j["last_weights"], atol=1e-8), key
 
 
 @pytest.mark.parametrize("level", [0.95, 0.99])

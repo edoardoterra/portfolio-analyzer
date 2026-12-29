@@ -6,7 +6,8 @@
  * data. It has no dependencies and works both in the browser (window.PAEngine)
  * and in Node (module.exports).
  *
- * Conventions: P = 252 periods per year; rf_p = (1 + rf)^(1/P) - 1; sample
+ * Conventions: P = returns per calendar year, measured from the dates
+ * (periodsPerYear), 252 only as a fallback; rf_p = (1 + rf)^(1/P) - 1; sample
  * standard deviation (n - 1); population skewness/kurtosis; linear quantiles.
  */
 (function (root, factory) {
@@ -15,8 +16,8 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var P = 252;
-  var MAX_ASSETS = 8;
+  var DEFAULT_P = 252;
+  var MAX_ASSETS = 12;
   var REBALANCE_RULES = ["daily", "monthly", "quarterly", "none"];
 
   // ------------------------------------------------------------ basic stats
@@ -136,7 +137,14 @@
   }
 
   // ---------------------------------------------------------------- metrics
-  function perPeriodRate(rf) { return Math.pow(1 + rf, 1 / P) - 1; }
+  /* Returns per calendar year for these price dates (metrics.observed_periods_per_year). */
+  function periodsPerYear(dates) {
+    var n = dates.length - 1;
+    if (n < 2) return DEFAULT_P;
+    var days = Math.round((Date.parse(dates[n]) - Date.parse(dates[0])) / 86400000);
+    return days >= 30 ? n * 365.25 / days : DEFAULT_P;
+  }
+  function perPeriodRate(rf, P) { return Math.pow(1 + rf, 1 / (P || DEFAULT_P)) - 1; }
 
   function wealth(r) {
     var w = new Array(r.length + 1); w[0] = 1;
@@ -144,15 +152,26 @@
     return w;
   }
   function totalReturn(r) { return wealth(r)[r.length] - 1; }
-  function cagr(r) { return Math.pow(wealth(r)[r.length], P / r.length) - 1; }
-  function volatility(r) { return std(r) * Math.sqrt(P); }
+  function cagr(r, P) { return Math.pow(wealth(r)[r.length], (P || DEFAULT_P) / r.length) - 1; }
+  function volatility(r, P) { return std(r) * Math.sqrt(P || DEFAULT_P); }
 
-  function sharpe(r, rf) {
-    var rfp = perPeriodRate(rf), ex = r.map(function (v) { return v - rfp; }), sd = std(ex);
+  function sharpe(r, rf, P) {
+    P = P || DEFAULT_P;
+    var rfp = perPeriodRate(rf, P), ex = r.map(function (v) { return v - rfp; }), sd = std(ex);
     return sd > 0 ? mean(ex) / sd * Math.sqrt(P) : null;
   }
-  function sortino(r, rf) {
-    var rfp = perPeriodRate(rf), ex = r.map(function (v) { return v - rfp; });
+  /* 95% confidence interval of the annualized Sharpe ratio (metrics.sharpe_interval). */
+  function sharpeInterval(r, rf, P) {
+    P = P || DEFAULT_P;
+    var s = sharpe(r, rf, P);
+    if (s === null) return [null, null];
+    var sr = s / Math.sqrt(P), mo = moments(r);
+    var v = (1 - mo.skew * sr + (mo.kurt + 2) / 4 * sr * sr) / (r.length - 1), half = 1.959963984540054 * Math.sqrt(Math.max(v, 0));
+    return [(sr - half) * Math.sqrt(P), (sr + half) * Math.sqrt(P)];
+  }
+  function sortino(r, rf, P) {
+    P = P || DEFAULT_P;
+    var rfp = perPeriodRate(rf, P), ex = r.map(function (v) { return v - rfp; });
     var down = Math.sqrt(mean(ex.map(function (v) { return v < 0 ? v * v : 0; })));
     return down > 0 ? mean(ex) / down * Math.sqrt(P) : null;
   }
@@ -182,6 +201,21 @@
     };
   }
 
+  /* The deepest falls, each from its peak to the day the peak is seen again (metrics.drawdown_episodes). */
+  function drawdownEpisodes(r, wealthDates, top) {
+    var w = wealth(r), out = [], peak = 0, trough = 0;
+    function close(end) {
+      if (trough > peak) out.push({ depth: w[trough] / w[peak] - 1, peak: wealthDates[peak], trough: wealthDates[trough], recovery: end === null ? null : wealthDates[end] });
+    }
+    for (var i = 1; i < w.length; i++) {
+      if (w[i] >= w[peak]) { close(i); peak = trough = i; }
+      else if (trough === peak || w[i] < w[trough]) trough = i;
+    }
+    close(null);
+    out.sort(function (a, b) { return a.depth - b.depth; });
+    return out.slice(0, top || 5);
+  }
+
   function moments(r) {
     var m = mean(r), m2 = 0, m3 = 0, m4 = 0;
     r.forEach(function (v) { var d = v - m; m2 += d * d; m3 += d * d * d; m4 += d * d * d * d; });
@@ -201,8 +235,9 @@
     return -(mean(r) + zcf * std(r));
   }
 
-  function benchmarkStats(rp, rb, rf) {
-    var rfp = perPeriodRate(rf);
+  function benchmarkStats(rp, rb, rf, P) {
+    P = P || DEFAULT_P;
+    var rfp = perPeriodRate(rf, P);
     var beta = covariance(rp, rb) / covariance(rb, rb);
     var alpha = (mean(rp) - rfp - beta * (mean(rb) - rfp)) * P;
     var active = rp.map(function (v, i) { return v - rb[i]; });
@@ -216,14 +251,17 @@
     };
   }
 
-  function summary(r, rf, level) {
-    var mdd = maxDrawdown(r).max_drawdown, mo = moments(r), g = cagr(r);
+  function summary(r, rf, level, P) {
+    P = P || DEFAULT_P;
+    var mdd = maxDrawdown(r).max_drawdown, mo = moments(r), g = cagr(r, P), ci = sharpeInterval(r, rf, P);
     return {
       total_return: totalReturn(r),
       cagr: g,
-      volatility: volatility(r),
-      sharpe: sharpe(r, rf),
-      sortino: sortino(r, rf),
+      volatility: volatility(r, P),
+      sharpe: sharpe(r, rf, P),
+      sharpe_low: ci[0],
+      sharpe_high: ci[1],
+      sortino: sortino(r, rf, P),
       max_drawdown: mdd,
       calmar: mdd < 0 ? g / Math.abs(mdd) : null,
       var_historical: varHistorical(r, level),
@@ -280,7 +318,8 @@
     return { returns: out, held: held, dates: dates };
   }
 
-  function annualizedMoments(ar) {
+  function annualizedMoments(ar, P) {
+    P = P || DEFAULT_P;
     var mu = ar.map(function (r) { return mean(r) * P; });
     var cov = ar.map(function (ri) { return ar.map(function (rj) { return covariance(ri, rj) * P; }); });
     return { mu: mu, cov: cov };
@@ -302,8 +341,8 @@
     for (var t = window - 1; t < r.length; t++) out.push(fn(r.slice(t - window + 1, t + 1), t));
     return out;
   }
-  function rollingVolatility(r, window) { return rolling(r, window, volatility); }
-  function rollingSharpe(r, window, rf) { return rolling(r, window, function (x) { return sharpe(x, rf); }); }
+  function rollingVolatility(r, window, P) { return rolling(r, window, function (x) { return volatility(x, P); }); }
+  function rollingSharpe(r, window, rf, P) { return rolling(r, window, function (x) { return sharpe(x, rf, P); }); }
   function rollingBeta(rp, rb, window) {
     return rolling(rp, window, function (x, t) {
       var y = rb.slice(t - window + 1, t + 1);
@@ -339,6 +378,44 @@
     return out;
   }
 
+  // ------------------------------------------------------------ covariance
+  function matrix(n, m) { var a = []; for (var i = 0; i < n; i++) a.push(new Array(m).fill(0)); return a; }
+
+  /* Ledoit-Wolf shrinkage towards the constant-correlation matrix (covariance.ledoit_wolf). */
+  function ledoitWolf(ar, P) {
+    P = P || DEFAULT_P;
+    var n = ar.length, t = ar[0].length, i, j, k;
+    if (t < 2) throw new Error("Ledoit-Wolf needs at least two observations.");
+    var x = ar.map(function (r) { var m = mean(r); return r.map(function (v) { return v - m; }); });
+    var s = matrix(n, n);
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) s[i][j] = dot(x[i], x[j]) / t;
+    var v = s.map(function (row, ii) { return row[ii]; }), sd = v.map(Math.sqrt);
+    if (n === 1) return { cov: [[s[0][0] * P]], delta: 0 };
+    var corrSum = 0;
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) corrSum += s[i][j] / (sd[i] * sd[j]);
+    var rbar = (corrSum - n) / (n * (n - 1));
+    var target = matrix(n, n);
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) target[i][j] = i === j ? v[i] : rbar * sd[i] * sd[j];
+    var y = x.map(function (r) { return r.map(function (q) { return q * q; }); });
+    var piMat = matrix(n, n), piHat = 0;
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) { piMat[i][j] = dot(y[i], y[j]) / t - s[i][j] * s[i][j]; piHat += piMat[i][j]; }
+    var x3 = x.map(function (r) { return r.map(function (q) { return q * q * q; }); });
+    var rhoOff = 0;
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) {
+      if (i === j) continue;
+      var thIJ = dot(x3[i], x[j]) / t - v[i] * s[i][j], thJI = dot(x3[j], x[i]) / t - v[j] * s[j][i];
+      rhoOff += rbar / 2 * (Math.sqrt(v[j] / v[i]) * thIJ + Math.sqrt(v[i] / v[j]) * thJI);
+    }
+    var rhoHat = 0; for (i = 0; i < n; i++) rhoHat += piMat[i][i]; rhoHat += rhoOff;
+    var gamma = 0;
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) gamma += Math.pow(target[i][j] - s[i][j], 2);
+    if (!(gamma > 0)) return { cov: s.map(function (row) { return row.map(function (q) { return q * P; }); }), delta: 0 };
+    var delta = Math.max(0, Math.min(1, (piHat - rhoHat) / gamma / t));
+    var cov = matrix(n, n);
+    for (i = 0; i < n; i++) for (k = 0; k < n; k++) cov[i][k] = (delta * target[i][k] + (1 - delta) * s[i][k]) * P;
+    return { cov: cov, delta: delta };
+  }
+
   // -------------------------------------------------------------- optimizer
   /* Euclidean projection onto {w : sum(w) = 1, 0 <= w <= cap}, by bisection on the shift. */
   function projectCappedSimplex(v, cap) {
@@ -363,9 +440,97 @@
     return lambda;
   }
 
-  /* Minimize 0.5 w'Aw - b'w on the capped simplex with accelerated projected
-     gradient (FISTA) and adaptive restart. */
+  /* Solve the symmetric system M x = y by Gaussian elimination with pivoting; null if singular. */
+  function solveLinear(M, y) {
+    var n = y.length, i, j, k;
+    for (k = 0; k < n; k++) {
+      var piv = k;
+      for (i = k + 1; i < n; i++) if (Math.abs(M[i][k]) > Math.abs(M[piv][k])) piv = i;
+      if (Math.abs(M[piv][k]) < 1e-300) return null;
+      if (piv !== k) { var tr = M[k]; M[k] = M[piv]; M[piv] = tr; var ty = y[k]; y[k] = y[piv]; y[piv] = ty; }
+      for (i = k + 1; i < n; i++) {
+        var f = M[i][k] / M[k][k];
+        if (f === 0) continue;
+        for (j = k; j < n; j++) M[i][j] -= f * M[k][j];
+        y[i] -= f * y[k];
+      }
+    }
+    for (i = n - 1; i >= 0; i--) {
+      for (j = i + 1; j < n; j++) y[i] -= M[i][j] * y[j];
+      y[i] /= M[i][i];
+    }
+    return y;
+  }
+
+  /* Minimize 0.5 w'Aw - b'w on the capped simplex with a primal active-set method:
+     solve the equality-constrained problem on the free weights, stop at the first
+     bound on the way, and release the bound with the most wrong multiplier. Exact
+     after a handful of small linear systems, hundreds of times faster than the
+     projected gradient below, which stays as a fallback for degenerate inputs. */
   function solveQP(A, b, cap, x0, L) {
+    return activeSetQP(A, b, cap, x0) || solveQPGradient(A, b, cap, x0, L);
+  }
+  function activeSetQP(A, b, cap, x0) {
+    var n = b.length, hi = cap >= 1 ? Infinity : cap, i, j, k, ridge = 0;
+    // A trace of ridge keeps the systems solvable when two assets are copies of each other.
+    for (i = 0; i < n; i++) ridge += A[i][i];
+    ridge = 1e-12 * ridge / n + 1e-18;
+    A = A.map(function (row, r) { var c = row.slice(); c[r] += ridge; return c; });
+    var x = projectCappedSimplex(x0 || new Array(n).fill(1 / n), cap);
+    var scale = 0; for (i = 0; i < n; i++) scale = Math.max(scale, Math.abs(A[i][i]), Math.abs(b[i]));
+    var tolX = 1e-13, tolG = 1e-13 * (scale || 1), st = new Array(n); // 0 free, -1 at zero, 1 at the cap
+    for (i = 0; i < n; i++) { st[i] = x[i] <= tolX ? -1 : (x[i] >= hi - tolX ? 1 : 0); if (st[i] < 0) x[i] = 0; else if (st[i] > 0) x[i] = hi; }
+    for (var it = 0; it < 60 * n; it++) {
+      var F = []; for (i = 0; i < n; i++) if (st[i] === 0) F.push(i);
+      var m = F.length, nu = null, g;
+      if (m > 0) {
+        var M = [], y = [], rest = 1;
+        for (i = 0; i < n; i++) if (st[i] === 1) rest -= hi;
+        for (k = 0; k < m; k++) {
+          var row = new Array(m + 1), rhs = b[F[k]];
+          for (j = 0; j < m; j++) row[j] = A[F[k]][F[j]];
+          row[m] = 1;
+          for (i = 0; i < n; i++) if (st[i] === 1) rhs -= A[F[k]][i] * hi;
+          M.push(row); y.push(rhs);
+        }
+        var lastRow = new Array(m + 1).fill(1); lastRow[m] = 0; M.push(lastRow); y.push(rest);
+        var sol = solveLinear(M, y);
+        if (!sol) return null;
+        var alpha = 1, block = -1, side = 0;
+        for (k = 0; k < m; k++) {
+          var cur = x[F[k]], d = sol[k] - cur, a = 1;
+          if (sol[k] < 0) a = cur / -d; else if (sol[k] > hi) a = (hi - cur) / d; else continue;
+          if (a < alpha) { alpha = Math.max(0, a); block = F[k]; side = sol[k] < 0 ? -1 : 1; }
+        }
+        for (k = 0; k < m; k++) x[F[k]] += alpha * (sol[k] - x[F[k]]);
+        if (block >= 0) { st[block] = side; x[block] = side < 0 ? 0 : hi; continue; }
+        nu = sol[m];
+      }
+      g = matVec(A, x).map(function (v, q) { return v - b[q]; });
+      if (nu === null) {
+        // Every weight sits on a bound: compare the best and worst pair.
+        var up = -1, down = -1;
+        for (i = 0; i < n; i++) {
+          if (st[i] === 1 && (up < 0 || g[i] > g[up])) up = i;
+          if (st[i] === -1 && (down < 0 || g[i] < g[down])) down = i;
+        }
+        if (up < 0 || down < 0 || g[up] - g[down] <= tolG) return x;
+        st[up] = 0; st[down] = 0;
+        continue;
+      }
+      var worst = tolG, pick = -1;
+      for (i = 0; i < n; i++) {
+        var viol = st[i] === -1 ? -(g[i] + nu) : st[i] === 1 ? g[i] + nu : 0;
+        if (viol > worst) { worst = viol; pick = i; }
+      }
+      if (pick < 0) return x;
+      st[pick] = 0;
+    }
+    return null;
+  }
+
+  /* The same problem with accelerated projected gradient (FISTA) and adaptive restart. */
+  function solveQPGradient(A, b, cap, x0, L) {
     var n = b.length;
     L = L || largestEigenvalue(A) || 1;
     var x = projectCappedSimplex(x0 || new Array(n).fill(1 / n), cap), y = x.slice(), t = 1;
@@ -432,34 +597,24 @@
     });
   }
 
-  /* Tangency portfolio: maximize the Sharpe ratio along the frontier
-     (golden-section search on log(lambda), refined from a coarse grid). */
+  /* Tangency portfolio (optimize.max_sharpe). Each step solves a mean-variance
+     problem with risk aversion lambda = excess return / variance of the current
+     weights; the Sharpe ratio never falls from one step to the next, and at the
+     fixed point lambda is the tangency portfolio's own. If no mix beats the
+     risk-free rate the ratio has no useful maximum: hold the highest return. */
   function maxSharpe(mu, cov, rfA, cap) {
     checkCap(mu.length, cap);
-    var Lcov = largestEigenvalue(cov);
-    var cache = {};
-    function solve(logL, x0) {
-      if (cache[logL]) return cache[logL];
-      var w = meanVariance(mu, cov, Math.pow(10, logL), cap, x0, Lcov);
-      return (cache[logL] = { w: w, s: portfolioStats(w, mu, cov, rfA).sharpe });
+    var w = maxReturnCorner(mu, cap), s = portfolioStats(w, mu, cov, rfA), Lcov = 0;
+    if (!(s["return"] - rfA > 0)) return w;
+    for (var it = 0; it < 500; it++) {
+      var lambda = (s["return"] - rfA) / (s.volatility * s.volatility);
+      var next = meanVariance(mu, cov, lambda, cap, w, Lcov || (Lcov = largestEigenvalue(cov)));
+      var sn = portfolioStats(next, mu, cov, rfA), move = 0;
+      for (var i = 0; i < w.length; i++) move = Math.max(move, Math.abs(next[i] - w[i]));
+      w = next; s = sn;
+      if (move < 1e-12) break;
     }
-    var grid = [], prev = maxReturnCorner(mu, cap);
-    for (var i = 0; i <= 60; i++) { var g = solve(-2 + 8 * i / 60, prev); prev = g.w; grid.push({ t: -2 + 8 * i / 60, r: g }); }
-    var best = 0;
-    grid.forEach(function (g, i) { if (g.r.s > grid[best].r.s) best = i; });
-    var candidates = [grid[best].r,
-      { w: maxReturnCorner(mu, cap), s: portfolioStats(maxReturnCorner(mu, cap), mu, cov, rfA).sharpe }];
-    var a = grid[Math.max(0, best - 1)].t, b = grid[Math.min(grid.length - 1, best + 1)].t;
-    var phi = (Math.sqrt(5) - 1) / 2, x0 = grid[best].r.w;
-    var c = b - phi * (b - a), d = a + phi * (b - a);
-    var fc = solve(c, x0), fd = solve(d, x0);
-    for (var it = 0; it < 80 && b - a > 1e-12; it++) {
-      if (fc.s > fd.s) { b = d; d = c; fd = fc; c = b - phi * (b - a); fc = solve(c, fd.w); }
-      else { a = c; c = d; fc = fd; d = a + phi * (b - a); fd = solve(d, fc.w); }
-    }
-    candidates.push(fc, fd);
-    candidates.sort(function (p, q) { return q.s - p.s; });
-    return candidates[0].w;
+    return w;
   }
 
   /* Equal risk contribution by cyclical coordinate descent (same as Python). */
@@ -506,14 +661,20 @@
   }
 
   /* Monte Carlo: resample historical returns (iid or in blocks) and return
-     percentile bands of wealth every `stride` steps. */
+     percentile bands of wealth every `stride` steps, plus every simulated value
+     sorted by step (used to read probabilities off the chart). With
+     opts.expectedReturn the history is rescaled to compound at that rate
+     (simulation.bootstrap_paths). */
   function monteCarlo(r, opts) {
+    var P = opts.P || DEFAULT_P;
+    if (opts.expectedReturn !== undefined && opts.expectedReturn !== null) r = rescaleGrowth(r, opts.expectedReturn, P);
     var years = opts.years || 5, nPaths = opts.paths || 1000, block = Math.max(1, opts.block || 1);
     var stride = opts.stride || 5, rnd = mulberry32(opts.seed || 7);
     var steps = Math.round(years * P), nOut = Math.floor(steps / stride) + 1;
     var samples = [];
     for (var k = 0; k < nOut; k++) samples.push(new Float64Array(nPaths));
-    var terminal = new Float64Array(nPaths);
+    var terminal = new Float64Array(nPaths), keep = Math.min(opts.keepPaths || 0, nPaths), paths = [];
+    for (var kp = 0; kp < keep; kp++) paths.push(new Array(nOut));
     for (var p = 0; p < nPaths; p++) {
       var w = 1, pos = 0, left = 0;
       samples[0][p] = 1;
@@ -524,20 +685,35 @@
       }
       terminal[p] = w;
     }
+    paths.forEach(function (path, q) { for (var j = 0; j < nOut; j++) path[j] = samples[j][q]; });
     var pct = [5, 25, 50, 75, 95], bands = {};
     pct.forEach(function (q) { bands[q] = []; });
     samples.forEach(function (col) {
-      var sorted = Array.prototype.slice.call(col).sort(function (a, b) { return a - b; });
-      pct.forEach(function (q) { bands[q].push(quantile(sorted, q / 100)); });
+      col.sort(); // Float64Array sorts numerically, in place
+      pct.forEach(function (q) { bands[q].push(sortedQuantile(col, q / 100)); });
     });
     var losses = 0;
     for (var i = 0; i < nPaths; i++) if (terminal[i] < 1) losses++;
     return {
       years: samples.map(function (_, k) { return k * stride / P; }),
       bands: bands,
+      sorted: samples,
+      paths: paths,
       prob_loss: losses / nPaths,
       median_terminal: quantile(terminal, 0.5)
     };
+  }
+
+  function sortedQuantile(s, p) {
+    var h = (s.length - 1) * p, lo = Math.floor(h);
+    return lo + 1 < s.length ? s[lo] + (h - lo) * (s[lo + 1] - s[lo]) : s[lo];
+  }
+  /* Same ups and downs, different compound growth rate. */
+  function rescaleGrowth(r, annual, P) {
+    var acc = 0;
+    for (var i = 0; i < r.length; i++) acc += Math.log1p(r[i]);
+    var k = Math.pow(1 + annual, 1 / P) / Math.exp(acc / r.length);
+    return r.map(function (v) { return (1 + v) * k - 1; });
   }
 
   function histogram(r, bins) {
@@ -621,19 +797,21 @@
     var o = {}; keys.forEach(function (k, i) { o[k] = values[i]; }); return o;
   }
 
-  /* Same structure as portfolio_analyzer.analysis.analyze in Python. */
+  /* Same structure as portfolio_analyzer.analysis.analyze in Python. With opts.light
+     only what changes on screen while a period is being dragged is computed. */
   function analyze(data, opts) {
     opts = opts || {};
     var assets = data.assets;
     var rule = opts.rebalance || "monthly", rf = opts.rf === undefined ? 0.02 : opts.rf;
     var level = opts.level || 0.95, cap = opts.maxWeight || 1, bench = opts.benchmark || null;
+    var estimator = opts.estimator || "ledoit_wolf", P = opts.P || periodsPerYear(data.dates);
     var target = normalizeWeights(opts.weights || toObject(assets, assets.map(function () { return 1; })), assets);
     var ar = assetReturns(data);
     var sim = simulate(data, target, rule, ar);
     var rp = sim.returns;
 
-    var summ = { Portfolio: summary(rp, rf, level) };
-    assets.forEach(function (a, j) { summ[a] = summary(ar[j], rf, level); });
+    var summ = { Portfolio: summary(rp, rf, level, P) };
+    if (!opts.light) assets.forEach(function (a, j) { summ[a] = summary(ar[j], rf, level, P); });
 
     // Benchmark: one of the assets, or an external price series aligned to data.dates.
     var benchStats = null, benchReturns = null;
@@ -649,24 +827,28 @@
       if (bi === -1) throw new Error("Benchmark '" + bench + "' is not one of the assets.");
       benchReturns = ar[bi];
     }
-    if (benchReturns) benchStats = benchmarkStats(rp, benchReturns, rf);
+    if (benchReturns) benchStats = benchmarkStats(rp, benchReturns, rf, P);
 
-    var m = annualizedMoments(ar), rc = riskContributions(target, m.cov);
-    var rfA = perPeriodRate(rf) * P;
+    var m = annualizedMoments(ar, P), rc = riskContributions(target, m.cov);
+    var rfA = perPeriodRate(rf, P) * P;
+    // The optimizers use the chosen covariance; descriptive risk keeps the sample one.
+    if (estimator !== "ledoit_wolf" && estimator !== "sample") throw new Error("Unknown covariance estimator: " + estimator);
+    var lw = estimator === "ledoit_wolf" && !opts.light ? ledoitWolf(ar, P) : null, optCov = lw ? lw.cov : m.cov;
     var optimal = {};
-    [["min_variance", minVariance(m.cov, cap)], ["max_sharpe", maxSharpe(m.mu, m.cov, rfA, cap)], ["risk_parity", riskParity(m.cov)]]
+    if (!opts.light) [["min_variance", minVariance(optCov, cap)], ["max_sharpe", maxSharpe(m.mu, optCov, rfA, cap)], ["risk_parity", riskParity(optCov)]]
       .forEach(function (pair) {
-        var s = portfolioStats(pair[1], m.mu, m.cov, rfA);
+        var s = portfolioStats(pair[1], m.mu, optCov, rfA);
         optimal[pair[0]] = { weights: toObject(assets, pair[1]), "return": s["return"], volatility: s.volatility, sharpe: s.sharpe };
       });
 
     return {
-      period: { start: data.dates[0], end: data.dates[data.dates.length - 1], observations: rp.length },
-      settings: { rebalance: rule, risk_free: rf, var_level: level, benchmark: bench, max_weight: cap },
+      period: { start: data.dates[0], end: data.dates[data.dates.length - 1], observations: rp.length, periods_per_year: P },
+      settings: { rebalance: rule, risk_free: rf, var_level: level, benchmark: bench, max_weight: cap, covariance: estimator },
       assets: assets,
       weights: toObject(assets, target),
       summary: summ,
       drawdown: maxDrawdown(rp, data.dates),
+      worst_falls: opts.light ? [] : drawdownEpisodes(rp, data.dates, 5),
       benchmark: benchStats,
       risk: {
         volatility: rc.volatility,
@@ -675,28 +857,28 @@
         percent: toObject(assets, rc.percent),
         diversification_ratio: diversificationRatio(target, m.cov)
       },
-      expected: { mu: toObject(assets, m.mu), rf_annual: rfA },
-      correlation: correlationMatrix(ar, assets),
+      expected: { mu: toObject(assets, m.mu), rf_annual: rfA, shrinkage: lw ? lw.delta : null },
+      correlation: opts.light ? null : correlationMatrix(ar, assets),
       optimal: optimal,
-      monthly: monthlyReturns(rp, sim.dates),
+      monthly: opts.light ? null : monthlyReturns(rp, sim.dates),
       // Extra series for the charts (not part of the Python report).
-      _series: { returns: rp, dates: sim.dates, assetReturns: ar, held: sim.held, target: target, moments: m, rfA: rfA, benchmarkReturns: benchReturns }
+      _series: { returns: rp, dates: sim.dates, assetReturns: ar, held: sim.held, target: target, moments: m, optCov: optCov, rfA: rfA, P: P, benchmarkReturns: benchReturns }
     };
   }
 
   return {
-    P: P, MAX_ASSETS: MAX_ASSETS, DataError: DataError,
+    P: DEFAULT_P, periodsPerYear: periodsPerYear, MAX_ASSETS: MAX_ASSETS, DataError: DataError,
     parseCSV: parseCSV, slice: slice, assetReturns: assetReturns,
     mean: mean, std: std, quantile: quantile, normInv: normInv, normPdf: normPdf,
-    perPeriodRate: perPeriodRate, wealth: wealth, drawdownSeries: drawdownSeries, maxDrawdown: maxDrawdown,
-    summary: summary, benchmarkStats: benchmarkStats,
+    perPeriodRate: perPeriodRate, wealth: wealth, drawdownSeries: drawdownSeries, maxDrawdown: maxDrawdown, drawdownEpisodes: drawdownEpisodes,
+    summary: summary, sharpeInterval: sharpeInterval, benchmarkStats: benchmarkStats, ledoitWolf: ledoitWolf,
     normalizeWeights: normalizeWeights, simulate: simulate, annualizedMoments: annualizedMoments,
     riskContributions: riskContributions, diversificationRatio: diversificationRatio,
     rollingVolatility: rollingVolatility, rollingSharpe: rollingSharpe, rollingBeta: rollingBeta,
     monthlyReturns: monthlyReturns, correlationMatrix: correlationMatrix,
-    portfolioStats: portfolioStats, minVariance: minVariance, maxSharpe: maxSharpe, riskParity: riskParity,
+    portfolioStats: portfolioStats, solveQP: solveQP, solveQPGradient: solveQPGradient, minVariance: minVariance, maxSharpe: maxSharpe, riskParity: riskParity,
     frontier: frontier, maxReturnCorner: maxReturnCorner, randomPortfolios: randomPortfolios,
-    monteCarlo: monteCarlo, histogram: histogram, analyze: analyze,
+    mulberry32: mulberry32, rescaleGrowth: rescaleGrowth, monteCarlo: monteCarlo, histogram: histogram, analyze: analyze,
     usdPerUnit: usdPerUnit, forwardFill: forwardFill, convertToBase: convertToBase, align: align
   };
 });

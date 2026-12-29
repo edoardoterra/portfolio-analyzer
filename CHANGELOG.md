@@ -2,6 +2,41 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-29
+
+### Changed: numbers
+- **Annual figures use calendar years.** The number of returns in a year is measured from the dates instead of assuming 252. Mixes of markets with different holidays, and crypto, were overstated or understated: an 8% growth rate could read 8.8% on a US, Italian and Japanese mix, or 5.4% on crypto.
+- **Exact optimizers.** Minimum variance and maximum Sharpe use the same active-set method in Python and JavaScript. The search used before in the browser could stop at the wrong maximum on some windows.
+- Ledoit-Wolf is the default covariance everywhere: the Python package used the sample covariance while the dashboard used shrinkage.
+- The simulated data reproduces the past crises, so the demo without live prices is realistic.
+
+### Added: analytics
+- 95% interval on every Sharpe ratio (Mertens, 2002).
+- Paired block bootstrap in the backtest: it says whether the differences between the rules could be luck.
+- The five worst falls with peak, lowest point and recovery.
+- Expected return as an input of the Monte Carlo projection.
+- Up to 12 assets (8 before).
+- Positions imported from a broker's CSV.
+
+### Changed: dashboard
+- New design: one screen with the mix, its history and a timeline of 26 years with the market crises on it.
+- The period on the timeline is the period of every number. Charts can be measured, zoomed, panned, played and read with the keyboard; tables and metrics follow while you move.
+- New chart engine on canvas, written for this project. Chart.js, its zoom plugin and Hammer.js are gone: the dashboard has no JavaScript dependencies.
+- Every chart has its table, CSV, image and full screen.
+- A loading graphic on the charts that need time, and tabs that open many times faster.
+- Efficient frontier with a slider along the curve and the weights at every point.
+- English, Italian and French.
+- The page states its limits: survivorship bias, price indices, taxes and fees.
+- PDF report redrawn for white paper, with the weights.
+- A link pasted on the open page now loads its portfolio.
+
+### Changed: data
+- The text no longer promises prices every 30 minutes: GitHub skips many scheduled runs. Prices are updated several times a day and the page shows their age.
+- The schedule covers trading hours instead of the whole night.
+
+### Engineering
+- Tests for translations, bootstrap, intervals, worst falls and exact optimizers in both languages; browser tests for navigation, languages, phone screens, import, export and print.
+
 ## [1.0.0] - 2026-12-20
 
 First public release.

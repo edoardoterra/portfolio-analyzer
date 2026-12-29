@@ -1,7 +1,9 @@
 /*
  * Text for the info points (the "i" buttons) and the methodology section.
  * Each entry: title, what (plain explanation), formula, read (how to interpret).
- * Notation: r_t = return of period t, P = 252 periods per year, rf = annual
+ * Notation: r_t = return of period t, P = returns per calendar year measured
+ * from the dates (about 251 for US shares, 231 for a mix of US, Italian and
+ * Japanese ones, 365 for crypto alone), rf = annual
  * risk-free rate, rf_p = (1 + rf)^(1/P) - 1, W_t = value of 1 invested.
  */
 window.PA_INFO = {
@@ -9,7 +11,7 @@ window.PA_INFO = {
   cagr: {
     group: "Return", title: "CAGR (compound annual growth rate)",
     what: "The constant yearly growth rate that turns the starting value into the final value over the period.",
-    formula: "CAGR = (W_n)^(P / n) − 1,   W_n = Π (1 + r_t),   n = number of returns",
+    formula: "CAGR = (W_n)^(P / n) − 1, W_n = Π (1 + r_t), n = number of returns, P = returns per calendar year",
     read: "It is the return you actually experienced, compounded. Unlike the average return, it already accounts for volatility drag: a +50% year followed by −50% gives a CAGR of −13%, not 0%."
   },
   total_return: {
@@ -40,7 +42,7 @@ window.PA_INFO = {
   volatility: {
     group: "Risk", title: "Volatility (annualized)",
     what: "How much returns move around their average, scaled to one year.",
-    formula: "σ = stdev(r_t) × √P   (sample standard deviation, n − 1)",
+    formula: "σ = stdev(r_t) × √P (sample standard deviation, n − 1; P = returns per calendar year)",
     read: "Higher means a bumpier ride. Under a normal distribution, about two years out of three fall within ±1σ of the average yearly return. It treats gains and losses the same way."
   },
   max_drawdown: {
@@ -88,9 +90,9 @@ window.PA_INFO = {
   // ---------------------------------------------------- risk-adjusted
   sharpe: {
     group: "Risk-adjusted", title: "Sharpe ratio",
-    what: "Return above the risk-free rate per unit of volatility.",
-    formula: "Sharpe = mean(r_t − rf_p) / stdev(r_t − rf_p) × √P",
-    read: "Higher is better. Around 0.5 is typical for a diversified equity portfolio over long periods, above 1 is very good. It penalizes upside and downside volatility alike."
+    what: "Return above the risk-free rate per unit of volatility, with the range that the length of the sample allows.",
+    formula: "Sharpe = mean(r_t − rf_p) / stdev(r_t − rf_p) × √P. 95% interval (Mertens, 2002): ± 1.96 × √[(1 − S·SR + (K + 2)/4 · SR²) / (n − 1)] × √P, with SR per period, S skewness, K excess kurtosis",
+    read: "Higher is better. Around 0.5 is typical for a diversified equity portfolio over long periods, above 1 is very good. Look at the interval before comparing two portfolios: even ten years of data leave a range of more than one point."
   },
   sortino: {
     group: "Risk-adjusted", title: "Sortino ratio",
@@ -157,7 +159,7 @@ window.PA_INFO = {
   // ----------------------------------------------------------- settings
   period: {
     group: "Settings", title: "Analysis period",
-    what: "The dates used for every number and chart on the page: the last 1, 3, 5, 10 or 20 years, the full common history (from 2000 at most), or custom dates.",
+    what: "The dates used for every number and chart on the page. Choose a length, type two dates, drag the timeline or zoom on a chart: it is always the same period.",
     formula: "Only dates where every asset (and the benchmark) has a price are kept.",
     read: "Results depend strongly on the period: a portfolio can look safe in a calm decade and fragile in a crisis. Try different windows."
   },
@@ -165,7 +167,7 @@ window.PA_INFO = {
     group: "Settings", title: "Target weights",
     what: "The share of the portfolio held in each asset after each rebalancing.",
     formula: "w_i ≥ 0, normalized so that Σ w_i = 100%",
-    read: "If the sliders do not add up to 100%, they are scaled proportionally. The portfolio is long-only: no short positions or leverage."
+    read: "Move a slider and every chart follows. If the weights do not add up to 100% they are scaled in proportion. The portfolio is long-only: no short positions, no borrowing."
   },
   rebalance: {
     group: "Settings", title: "Rebalancing",
@@ -174,7 +176,7 @@ window.PA_INFO = {
     read: "Daily keeps weights constant. Buy and hold never resets, so winners grow into a bigger share. Rebalancing sells what went up and buys what went down."
   },
   risk_free: {
-    group: "Settings", title: "Risk-free rate",
+    group: "Settings", title: "What cash earns (risk-free rate)",
     what: "The annual return of a riskless investment (for example short-term government bills), used by Sharpe, Sortino and alpha.",
     formula: "Per-period rate: rf_p = (1 + rf)^(1/P) − 1",
     read: "A higher risk-free rate lowers every Sharpe ratio: risky assets must earn more to be worth it."
@@ -199,21 +201,21 @@ window.PA_INFO = {
   },
   live_data: {
     group: "Data", title: "Live data",
-    what: "Prices for about 150 assets are downloaded from Yahoo Finance every 30 minutes by a GitHub workflow and published as files. This page reads them every time it is opened and checks for new ones every 5 minutes while it stays open.",
-    formula: "History: daily adjusted closes since 2000, refreshed daily and checked for suspicious jumps, frozen or stale prices (a 'check' tag appears on the price card). Quotes: latest price and 5-minute intraday prices, every 30 minutes. Fama-French factors: once a day.",
-    read: "Prices can be up to about 30 minutes old, plus the delay of each exchange on Yahoo Finance. Use the share link to send someone this exact portfolio and settings."
+    what: "Prices of about 150 assets are downloaded from Yahoo Finance several times a day by a GitHub workflow and published as files. This page reads them every time it is opened and looks for new ones every 5 minutes while it stays open.",
+    formula: "History: daily adjusted closes since 2000, refreshed once a day and checked for suspicious jumps, frozen or stale prices. Quotes: latest price and 5-minute prices of the last session, at every run. Fama-French factors: once a day.",
+    read: "These are not real-time prices: the top of the page says how old they are. Use the link button to send someone this exact portfolio and its settings."
   },
   asset_search: {
     group: "Data", title: "Adding assets",
-    what: "Search the tracked assets by symbol, name or category (for example 'gold', 'bond', 'Italian'). Up to 8 assets per portfolio.",
+    what: "Search by ticker, name or category (for example 'gold', 'bond', 'Italian'). Up to 12 assets in a mix.",
     formula: "Symbols use Yahoo Finance conventions: ^GSPC (index), VWCE.DE (Xetra), ENI.MI (Milan), EURUSD=X (currency), BTC-USD (crypto).",
-    read: "A new asset gets an equal-share weight; the other weights stay as they are and everything is scaled to 100%. Not in the list? The search offers a link to request any Yahoo Finance ticker: a bot checks it and adds it within minutes."
+    read: "A new asset gets an equal share and the others make room in proportion. Not in the list? The search offers a link to ask for any Yahoo Finance ticker: a bot checks it and adds it."
   },
   adjusted_prices: {
     group: "Data", title: "Adjusted prices and common dates",
-    what: "Analysis uses adjusted closes, which include dividends and splits, so returns are total returns. Assets are compared only on dates when all of them have a price.",
-    formula: "r_t = AdjClose_t / AdjClose_(t−1) − 1;  dates = intersection of each asset's trading days",
-    read: "Mixing markets with different holidays (or crypto, which trades every day) removes some days. Different closing times across time zones lower measured correlations slightly."
+    what: "The analysis uses adjusted closes, which include dividends and splits, so returns are total returns. The exception is indices such as ^GSPC: Yahoo publishes them without dividends. Assets are compared only on dates when all of them have a price.",
+    formula: "r_t = AdjClose_t / AdjClose_(t−1) − 1; dates = intersection of each asset's trading days",
+    read: "Mixing markets with different holidays, or crypto, which trades every day, removes some days. Annualized numbers count the days that are left, so they stay correct. Different closing times lower measured correlations slightly."
   },
   quotes: {
     group: "Data", title: "Latest prices",
@@ -222,16 +224,16 @@ window.PA_INFO = {
     read: "Green and up arrow for gains, red and down arrow for losses. 'Open' means the exchange is in its regular session now."
   },
   zoom: {
-    group: "Charts", title: "Zoom and pan",
-    what: "The time charts share one zoom: zoom one and the others follow, and a hairline follows the pointer on all of them at once.",
-    formula: "Drag to zoom; Shift+drag to pan; Ctrl+wheel to zoom; pinch on touch screens; double-click or Reset zoom to go back",
-    read: "Zooming only changes the view. To recompute every metric on a shorter window, use the period buttons above the charts."
+    group: "Charts", title: "Moving through time",
+    what: "The timeline, the charts and the period buttons all set the same thing: the dates of every number on the page.",
+    formula: "Drag the window or its edges on the timeline. On a chart: drag to measure two dates and zoom there, Ctrl (or Cmd) and wheel or pinch to zoom, Shift and drag to move. Keyboard: arrows, + and −, 0 to reset. Double-click to go back.",
+    read: "Red bars on the timeline are market crises: click one to see how this portfolio went through it. 'Previous period' undoes the last change."
   },
   rolling_window: {
     group: "Settings", title: "Rolling window",
     what: "The number of trading days used by each point of the rolling charts.",
     formula: "63 ≈ 3 months, 126 ≈ 6 months, 252 ≈ 1 year",
-    read: "Short windows react faster but are noisier; long windows are smoother but lag."
+    read: "Short windows react faster but are noisier; long windows are smoother but lag. The days before the period are used too, so the line starts on its first day."
   },
   max_weight: {
     group: "Settings", title: "Maximum weight per asset",
@@ -266,13 +268,13 @@ window.PA_INFO = {
   },
   // --------------------------------------------------------------- charts
   growth: {
-    group: "Charts", title: "Growth of 1",
+    group: "Charts", title: "Value of 1 invested",
     what: "The value over time of 1 unit invested at the start, for the portfolio and for each asset.",
     formula: "W_t = Π_(s ≤ t) (1 + r_s)",
-    read: "Use the log scale to compare growth rates: on a log axis, equal slopes mean equal percentage growth. Click a legend entry to hide or show a line."
+    read: "Use the log scale to compare growth rates: equal slopes mean equal percentage growth. Click a name to hide its line. 'Play' replays the period day by day."
   },
   drawdown: {
-    group: "Charts", title: "Drawdown (underwater chart)",
+    group: "Charts", title: "Falls from the peak (drawdown)",
     what: "How far the portfolio is below its previous peak at each date.",
     formula: "DD_t = W_t / max(W_0 … W_t) − 1",
     read: "Zero means a new high. The depth shows the loss from the top; the width shows how long it took to recover."
@@ -298,31 +300,31 @@ window.PA_INFO = {
   frontier: {
     group: "Charts", title: "Efficient frontier",
     what: "Each point is a portfolio, placed by its annualized volatility (x) and expected return (y), both from historical data. The line is the efficient frontier: the highest return for each level of risk. The dashed line is the capital market line from the risk-free rate through the maximum-Sharpe portfolio.",
-    formula: "Frontier: max w'μ − (λ/2) w'Σw for λ from 0.01 to 10⁵.  Gray dots: random long-only portfolios (Dirichlet).",
-    read: "Portfolios below the line are inefficient: another mix had more return for the same risk. Click any dot or frontier point to load its weights."
+    formula: "Frontier: max w'μ − (λ/2) w'Σw for λ from 0.01 to 10⁵. Gray dots: random long-only portfolios (Dirichlet).",
+    read: "Portfolios below the line are inefficient: another mix had more return for the same risk. Click a point to load its weights, or move along the line with the slider: the chart below shows what each point holds."
   },
   distribution: {
     group: "Charts", title: "Return distribution",
     what: "Histogram of daily portfolio returns, with a normal curve of the same mean and volatility.",
     formula: "Normal curve: n × bin width × φ((x − μ)/σ) / σ",
-    read: "Bars above the curve in the tails mean fat tails: extreme days are more common than the normal distribution predicts. The vertical lines mark VaR and CVaR."
+    read: "Bars above the curve in the tails mean fat tails: extreme days are more common than the normal distribution predicts. Drag the vertical line to count the days beyond any loss."
   },
   monte_carlo: {
     group: "Charts", title: "Monte Carlo projection",
-    what: "Simulated future values of the portfolio, built by drawing historical daily returns at random (bootstrap).",
-    formula: "W_T = Π (1 + r*_t), r*_t drawn from the history.  Block bootstrap draws 20-day blocks to keep volatility clusters.",
-    read: "The bands contain 50% (dark) and 90% (light) of the simulated paths. It assumes the future looks like the past, which is the main limitation."
+    what: "1,500 possible futures of the portfolio, built by drawing blocks of past days at random (bootstrap).",
+    formula: "W_T = Π (1 + r*_t), r*_t drawn from the history in 20-day blocks. With another expected return g, every daily growth factor is multiplied by [(1 + g) / (1 + CAGR)]^(1/P): same ups, downs and tails, different trend.",
+    read: "Half of the futures end in the dark band, nine out of ten in the light one. Point anywhere to read the chance of being above that value on that day. The result depends above all on the expected return, which nobody knows: a good past decade makes an optimistic projection, so try lower ones."
   },
   monthly: {
     group: "Charts", title: "Monthly returns",
     what: "The portfolio's compounded return in each calendar month, and in each year.",
     formula: "R_month = Π_(t in month) (1 + r_t) − 1",
-    read: "Blue months were positive, red months negative; darker means larger. Useful to spot seasonality or a single month driving the result."
+    read: "Blue months were positive, red months negative; darker means larger. Useful to spot a single month driving the result."
   },
   metrics_table: {
     group: "Charts", title: "Metrics table",
     what: "Every metric for the portfolio and for each asset, over the same period.",
-    formula: "Same formulas as the tiles above.",
+    formula: "Same formulas as the numbers at the top of the page.",
     read: "Compare the portfolio column with the single assets: diversification shows up as lower volatility and drawdown than most of its parts."
   },
 
@@ -336,8 +338,8 @@ window.PA_INFO = {
   ledoit_wolf: {
     group: "Models", title: "Ledoit-Wolf covariance shrinkage",
     what: "The sample covariance is noisy, and optimizers amplify the noise: they pile into assets whose risk or correlations happen to look low. Shrinkage blends the sample estimate with a simple, stable target: every asset keeps its own variance, and every correlation is replaced by the average correlation.",
-    formula: "Σ = δ F + (1 − δ) S,   F_ij = r̄ σ_i σ_j,   δ chosen to minimize the expected squared error (Ledoit and Wolf, 2004)",
-    read: "δ near 0: the data is informative enough, little change. Larger δ: the sample is too short for that many assets, and the optimized weights become less extreme. Used by the frontier, the presets and the backtest."
+    formula: "Σ = δ F + (1 − δ) S, F_ij = r̄ σ_i σ_j, δ chosen to minimize the expected squared error (Ledoit and Wolf, 2004)",
+    read: "δ near 0: the data is informative enough, little change. Larger δ: the sample is too short for that many assets, and the optimized weights become less extreme. Used by the frontier, the ready-made mixes and the backtest, here and in the Python package."
   },
   black_litterman: {
     group: "Models", title: "Black-Litterman",
@@ -349,7 +351,13 @@ window.PA_INFO = {
     group: "Models", title: "Out-of-sample (walk-forward) backtest",
     what: "The optimizers on the Optimize tab use hindsight: they see the whole period, including the returns they are judged on. Here, at every rebalancing date each rule only sees the previous one to three years, picks its weights, and holds them until the next date.",
     formula: "Weights set at the close of day t from returns t − L + 1 … t; cost = bp × Σ|w_new − w_drifted| charged on the rebalancing day. If no asset beat cash in the window, Max Sharpe holds the minimum-variance mix.",
-    read: "Compare the out-of-sample Sharpe ratios with the in-sample ones: the gap is the price of estimation error. Simple rules (equal weight, risk parity, min variance) often hold up better than Max Sharpe, which chases past winners and trades a lot."
+    read: "Compare the Sharpe ratios here with the ones promised by hindsight: the gap is the price of estimation error. Simple rules often hold up better than Max Sharpe, which chases past winners and trades a lot. Your own weights are not out of sample, and assets that failed are missing from the list, so all results lean on the bright side."
+  },
+  sharpe_bootstrap: {
+    group: "Models", title: "Is the difference real or luck?",
+    what: "A few years of daily returns say little about a Sharpe ratio. The history is redrawn 1,000 times in blocks of 21 days, the same blocks for every rule, and the ratios are computed again each time.",
+    formula: "Paired circular block bootstrap. Interval = 2.5th to 97.5th percentile of the 1,000 Sharpe ratios, and of the differences from your weights.",
+    read: "If the interval of a difference contains zero, the data cannot tell which of the two rules is better, however far apart they look on the chart. This is the most common result, and the most useful one to know."
   },
   var_backtest: {
     group: "Models", title: "VaR models and their backtest",
@@ -372,7 +380,7 @@ window.PA_INFO = {
   holdings: {
     group: "Portfolios", title: "Positions and profit or loss",
     what: "Enter the units you own and the price you paid; the table values them at the latest price and splits the profit or loss in your currency between the asset's price and the exchange rate.",
-    formula: "Value = units × price × FX_now;   P&L = units × (price × FX_now − cost × FX_buy);   FX effect = units × cost × (FX_now − FX_buy)",
-    read: "Without a purchase date, today's exchange rate is used for the cost, so the FX effect is zero. Positions are saved in this browser only and never leave it."
+    formula: "Value = units × price × FX_now; P&L = units × (price × FX_now − cost × FX_buy); FX effect = units × cost × (FX_now − FX_buy)",
+    read: "Without a purchase date, today's exchange rate is used for the cost, so the exchange-rate effect is zero. The import reads the ticker, quantity and average price columns of a broker's CSV file. Positions are saved in this browser only and never leave it."
   }
 };

@@ -2,7 +2,10 @@
 
 Conventions used everywhere in this package (and mirrored in docs/js/engine.js):
 
-* ``periods_per_year`` (P) is 252 for daily data.
+* ``periods_per_year`` (P) is measured from the dates with
+  ``observed_periods_per_year``: about 251 for US shares, 231 for a mix of US,
+  Italian and Japanese shares (only common trading days count), 365 for crypto
+  alone, 12 for monthly prices. 252 is only the fallback when there are no dates.
 * The annual risk-free rate ``rf`` is turned into a per-period rate
   ``rf_p = (1 + rf) ** (1 / P) - 1``.
 * Standard deviations use the sample estimator (ddof = 1).
@@ -21,7 +24,21 @@ from scipy.stats import norm
 PERIODS_PER_YEAR = 252
 
 
-def per_period_rate(rf: float, periods_per_year: int = PERIODS_PER_YEAR) -> float:
+def observed_periods_per_year(dates) -> float:
+    """How many returns a calendar year really holds for these price dates.
+
+    Assuming 252 when the data has another frequency misstates every annualized
+    number: with 231 common days a year, an 8% CAGR would read 8.8%. Windows
+    shorter than 30 days are too short to measure and use 252.
+    """
+    n = len(dates) - 1
+    if n < 2:
+        return float(PERIODS_PER_YEAR)
+    days = (dates[-1] - dates[0]).days
+    return n * 365.25 / days if days >= 30 else float(PERIODS_PER_YEAR)
+
+
+def per_period_rate(rf: float, periods_per_year: float = PERIODS_PER_YEAR) -> float:
     return (1.0 + rf) ** (1.0 / periods_per_year) - 1.0
 
 
@@ -30,7 +47,7 @@ def wealth_index(returns: pd.Series) -> np.ndarray:
     return np.concatenate([[1.0], np.cumprod(1.0 + returns.to_numpy())])
 
 
-def cagr(returns: pd.Series, periods_per_year: int = PERIODS_PER_YEAR) -> float:
+def cagr(returns: pd.Series, periods_per_year: float = PERIODS_PER_YEAR) -> float:
     """Compound annual growth rate: (prod(1 + r)) ** (P / n) - 1."""
     growth = float(np.prod(1.0 + returns.to_numpy()))
     return growth ** (periods_per_year / len(returns)) - 1.0
@@ -40,18 +57,34 @@ def total_return(returns: pd.Series) -> float:
     return float(np.prod(1.0 + returns.to_numpy())) - 1.0
 
 
-def annualized_volatility(returns: pd.Series, periods_per_year: int = PERIODS_PER_YEAR) -> float:
+def annualized_volatility(returns: pd.Series, periods_per_year: float = PERIODS_PER_YEAR) -> float:
     return float(np.std(returns.to_numpy(), ddof=1)) * math.sqrt(periods_per_year)
 
 
-def sharpe_ratio(returns: pd.Series, rf: float = 0.0, periods_per_year: int = PERIODS_PER_YEAR) -> float:
+def sharpe_ratio(returns: pd.Series, rf: float = 0.0, periods_per_year: float = PERIODS_PER_YEAR) -> float:
     """Annualized mean excess return divided by annualized volatility."""
     excess = returns.to_numpy() - per_period_rate(rf, periods_per_year)
     sd = np.std(excess, ddof=1)
     return float(np.mean(excess) / sd * math.sqrt(periods_per_year)) if sd > 0 else float("nan")
 
 
-def sortino_ratio(returns: pd.Series, rf: float = 0.0, periods_per_year: int = PERIODS_PER_YEAR) -> float:
+def sharpe_interval(returns: pd.Series, rf: float = 0.0, periods_per_year: float = PERIODS_PER_YEAR,
+                    z: float = 1.959963984540054) -> tuple[float, float]:
+    """95% confidence interval of the annualized Sharpe ratio (Mertens, 2002).
+
+    Var(SR) = (1 - S SR + (K + 2) / 4 SR^2) / (n - 1) on the per-period ratio,
+    with the sample skewness S and excess kurtosis K, so fat tails and
+    asymmetry widen the interval.
+    """
+    sr = sharpe_ratio(returns, rf, periods_per_year) / math.sqrt(periods_per_year)
+    if math.isnan(sr):
+        return float("nan"), float("nan")
+    var = (1.0 - skewness(returns) * sr + (excess_kurtosis(returns) + 2.0) / 4.0 * sr * sr) / (len(returns) - 1)
+    half = z * math.sqrt(max(var, 0.0))
+    return (sr - half) * math.sqrt(periods_per_year), (sr + half) * math.sqrt(periods_per_year)
+
+
+def sortino_ratio(returns: pd.Series, rf: float = 0.0, periods_per_year: float = PERIODS_PER_YEAR) -> float:
     """Like Sharpe, but the denominator only counts returns below the risk-free rate."""
     excess = returns.to_numpy() - per_period_rate(rf, periods_per_year)
     downside = math.sqrt(float(np.mean(np.minimum(excess, 0.0) ** 2)))
@@ -91,12 +124,32 @@ def max_drawdown(returns: pd.Series, start_date=None) -> dict:
     }
 
 
+def drawdown_episodes(returns: pd.Series, start_date=None, top: int = 5) -> list[dict]:
+    """The ``top`` deepest falls: depth, peak, lowest point and the day the peak is seen again (or None)."""
+    wealth, dates = wealth_index(returns), _wealth_dates(returns, start_date)
+    out = []
+    peak = trough = 0
+
+    def close(end: int | None) -> None:
+        if trough > peak:
+            out.append({"depth": float(wealth[trough] / wealth[peak] - 1.0), "peak": dates[peak],
+                        "trough": dates[trough], "recovery": None if end is None else dates[end]})
+    for i in range(1, len(wealth)):
+        if wealth[i] >= wealth[peak]:
+            close(i)
+            peak = trough = i
+        elif trough == peak or wealth[i] < wealth[trough]:
+            trough = i
+    close(None)
+    return sorted(out, key=lambda e: e["depth"])[:top]
+
+
 def _wealth_dates(returns: pd.Series, start_date) -> list:
     labels = [start_date] + list(returns.index)
     return [d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else d for d in labels]
 
 
-def calmar_ratio(returns: pd.Series, periods_per_year: int = PERIODS_PER_YEAR) -> float:
+def calmar_ratio(returns: pd.Series, periods_per_year: float = PERIODS_PER_YEAR) -> float:
     mdd = max_drawdown(returns)["max_drawdown"]
     return cagr(returns, periods_per_year) / abs(mdd) if mdd < 0 else float("nan")
 
@@ -143,7 +196,7 @@ def var_cornish_fisher(returns: pd.Series, level: float = 0.95) -> float:
 
 
 def benchmark_stats(
-    returns: pd.Series, benchmark: pd.Series, rf: float = 0.0, periods_per_year: int = PERIODS_PER_YEAR
+    returns: pd.Series, benchmark: pd.Series, rf: float = 0.0, periods_per_year: float = PERIODS_PER_YEAR
 ) -> dict:
     """Beta, Jensen's alpha, correlation, tracking error and information ratio."""
     rp, rb = returns.to_numpy(), benchmark.to_numpy()
@@ -166,17 +219,20 @@ def summary(
     returns: pd.Series,
     rf: float = 0.0,
     level: float = 0.95,
-    periods_per_year: int = PERIODS_PER_YEAR,
+    periods_per_year: float = PERIODS_PER_YEAR,
 ) -> dict:
     """Every single-series metric in one dictionary."""
     x = returns.to_numpy()
     mdd = max_drawdown(returns)["max_drawdown"]
     growth = cagr(returns, periods_per_year)
+    sharpe_low, sharpe_high = sharpe_interval(returns, rf, periods_per_year)
     return {
         "total_return": total_return(returns),
         "cagr": growth,
         "volatility": annualized_volatility(returns, periods_per_year),
         "sharpe": sharpe_ratio(returns, rf, periods_per_year),
+        "sharpe_low": sharpe_low,
+        "sharpe_high": sharpe_high,
         "sortino": sortino_ratio(returns, rf, periods_per_year),
         "max_drawdown": mdd,
         "calmar": growth / abs(mdd) if mdd < 0 else float("nan"),

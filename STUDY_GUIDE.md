@@ -1,14 +1,14 @@
 # Study guide
 
-This guide walks through the project in the order the data flows, explains every formula and design choice, and points to the function that implements it. Python names refer to `portfolio_analyzer/`; JavaScript names refer to `docs/js/engine.js`, which mirrors Python one function at a time.
+This guide walks through the project in the order the data flows, explains every formula and design choice, and points to the function that implements it. Python names refer to `portfolio_analyzer/`; JavaScript names refer to `docs/js/engine.js` and `docs/js/models.js`, which mirror Python one function at a time.
 
-Suggested reading order: `data.py` → `metrics.py` → `portfolio.py` → `optimize.py` → `simulation.py` → `market.py` → `analysis.py` → `cli.py`, then `engine.js`, `live.js`, `charts.js` and `app.js`, then the tests.
+Suggested reading order: `data.py` → `metrics.py` → `portfolio.py` → `optimize.py` → `simulation.py` → `market.py` → `analysis.py` → `cli.py`, then `engine.js`, `models.js`, `live.js`, `kit.js`, `app.js` and `sections.js`, then the tests.
 
 ---
 
 ## 1. From prices to returns
 
-`data.load_prices` reads a wide CSV (date, then one column per asset), sorts by date, drops rows with a missing price, and rejects non-positive prices, duplicated dates and more than 8 assets. Dates must be ISO (`YYYY-MM-DD`) so Python and JavaScript parse them identically.
+`data.load_prices` reads a wide CSV (date, then one column per asset), sorts by date, drops rows with a missing price, and rejects non-positive prices, duplicated dates and more than 12 assets. Dates must be ISO (`YYYY-MM-DD`) so Python and JavaScript parse them identically.
 
 `data.simple_returns`: `r_t = P_t / P_{t−1} − 1`.
 
@@ -16,10 +16,16 @@ Suggested reading order: `data.py` → `metrics.py` → `portfolio.py` → `opti
 
 ## 2. Annualization
 
-With `P = 252` trading days:
+Annual numbers need `P`, the number of returns in a year. The usual answer is 252, and for this project it is wrong: assets are compared on their *common* dates, so a mix of US, Italian and Japanese shares has about 231 returns a year, and crypto alone has 365. `metrics.observed_periods_per_year` (`engine.periodsPerYear`) measures it from the dates:
+
+    P = n × 365.25 / (days between the first and the last date)
+
+With 252 instead of 231, an 8% CAGR would be shown as 8.8%, because the same growth would look as if it had taken less time. Periods shorter than 30 days are too short to measure and use 252. Then:
 
 - mean return: `μ_annual = mean(r) × P`
 - volatility: `σ_annual = stdev(r) × √P`. Variances add over independent periods, so variance scales with time and volatility with its square root.
+
+A pleasant consequence: with the measured `P`, the CAGR is exactly `(W_n)^(365.25 / days) − 1`, the growth rate per calendar year.
 
 The annual risk-free rate becomes a per-period rate by compounding: `rf_p = (1 + rf)^(1/P) − 1` (`metrics.per_period_rate`).
 
@@ -34,6 +40,7 @@ The annual risk-free rate becomes a per-period rate by compounding: `rf_p = (1 +
 - **Volatility**: sample standard deviation (divides by `n − 1`).
 - **Drawdown** (`metrics.drawdown_series`): build the wealth path `W_0 = 1, W_t = W_{t−1}(1 + r_t)`, keep its running maximum, then `DD_t = W_t / max(W_0..W_t) − 1`. One pass, O(n).
 - **Maximum drawdown with dates** (`metrics.max_drawdown`): the trough is the argmin of `DD`; the peak is the argmax of `W` before the trough; the recovery is the first date after the trough where `W` is back to the peak value (or `None`). Position 0 of the wealth path is the date of the first price, which is why the function takes `start_date`.
+- **The worst falls** (`metrics.drawdown_episodes`): one walk along the wealth path. A new high closes the fall that was open; the five deepest are kept, each with its peak, lowest point and recovery. The deepest one is the maximum drawdown (tested).
 - **Skewness and excess kurtosis**: population moments, `S = m₃/m₂^1.5`, `K = m₄/m₂² − 3`, with `m_k = mean((r − r̄)^k)`.
 
 ## 5. Tail risk: VaR and CVaR
@@ -50,6 +57,7 @@ All are 1-day measures, reported as positive losses.
 ## 6. Risk-adjusted ratios
 
 - **Sharpe** `mean(r − rf_p) / stdev(r − rf_p) × √P`. Numerator and denominator are annualized consistently.
+- **How sure is a Sharpe ratio?** (`metrics.sharpe_interval`) The estimate has a standard error (Mertens, 2002): `√[(1 − S·SR + (K + 2)/4 · SR²) / (n − 1)]` with SR per period, S the skewness and K the excess kurtosis. Annualized, it is about `1/√years`: ten years of data give ± 0.62 at 95%. Most differences between portfolios are smaller than that. This is why the dashboard always shows the interval.
 - **Sortino** uses the downside deviation `√mean(min(r − rf_p, 0)²)` over *all* periods (zeros for the good ones), annualized with `√P`.
 - **Calmar** `CAGR / |MDD|`.
 
@@ -92,14 +100,13 @@ All problems are long-only and fully invested, with an optional cap: `Σ w_i = 1
 | Efficient frontier | `min w'Σw` s.t. `w'μ = target`, for a grid of targets |
 | Risk parity | `w_i (Σw)_i` equal for all i |
 
-**Python** (`optimize.py`) uses SciPy's SLSQP. Maximum Sharpe is restarted from several points and keeps the best result, because the ratio is not a convex function of `w`.
+Both languages solve these problems in the same way, to the last digits.
 
-**JavaScript** has no SciPy, so `engine.js` solves the same problems from first principles:
+1. **The quadratic problem** (`optimize.solve_qp`, `engine.solveQP`): minimize `½ w'Aw − b'w` with `Σw = 1, 0 ≤ w ≤ cap`. This is an *active-set* method. Suppose you knew which weights sit at 0 and which at the cap. The others would solve a small linear system (the KKT conditions), directly. So: guess the sets, solve, and walk towards the solution. If a weight hits a bound on the way, stop there and fix it. If you arrive, look at the multipliers of the fixed weights: a negative one means the objective would improve by letting that weight go, so free it and repeat. The set can never repeat because the objective always falls, so the method ends, at the exact solution and not at an approximation. With at most 12 assets it takes a handful of small systems. A ridge of 10⁻¹² on the diagonal keeps the system solvable when two assets are identical.
+2. **The frontier by risk aversion** (`frontier`): maximizing `w'μ − (λ/2) w'Σw` gives a frontier portfolio for every `λ > 0`. Sweeping λ from 0.01 to 10⁵ traces the curve from the maximum-return corner to the minimum-variance portfolio. Python's `efficient_frontier` fixes a grid of target returns instead and uses SciPy's SLSQP; the parity test checks one against the other.
+3. **Maximum Sharpe** (`max_sharpe`): the ratio `(w'μ − rf) / σ(w)` is not a quadratic function, but it can be reached with quadratic problems. If the best ratio were known, say `S`, the best portfolio would be the one that maximizes `w'μ − rf − S σ(w)`, and at the solution this is the frontier portfolio with `λ = S / σ(w)`. So start from a portfolio, compute its own `λ = (w'μ − rf) / σ²(w)`, solve for that λ, and repeat. The ratio can only rise, and it settles in a few steps (this is Dinkelbach's idea for fractional programs).
 
-1. **Projection onto the capped simplex** (`projectCappedSimplex`): the closest point to `v` with `Σw = 1, 0 ≤ w ≤ cap` has the form `w_i = clip(v_i − τ, 0, cap)`. The sum is monotone in `τ`, so a bisection on `τ` finds it.
-2. **Accelerated projected gradient (FISTA)** (`solveQP`) minimizes `½ w'Aw − b'w` on that set: a gradient step of size `1/L` (with `L` the largest eigenvalue of `A`, from power iteration), a projection, and Nesterov momentum. Momentum is reset whenever it points uphill (adaptive restart).
-3. **The frontier by risk aversion** (`frontier`): maximizing `w'μ − (λ/2) w'Σw` gives a frontier portfolio for every `λ > 0`. Sweeping λ from 0.01 to 10⁵, with warm starts, traces the curve from the maximum-return corner to the minimum-variance portfolio. The parity test checks every JavaScript point against SciPy's minimum variance at the same return.
-4. **Maximum Sharpe** (`maxSharpe`): the tangency portfolio is on the frontier, and the Sharpe ratio is unimodal along it. A coarse grid over `log λ` followed by a golden-section search finds the maximum.
+**A bug worth remembering.** Version 1 used projected gradient and a golden-section search in JavaScript, and SLSQP with restarts in Python. They agreed on the test data, within a tolerance. On some real one-year windows they did not: the search along the frontier had more than one local maximum on its grid and stopped at the wrong one. The rule learned: when two implementations have to agree, a tolerance that is "good enough" can hide a mistake. The same exact algorithm on both sides removes the tolerance. On 4,000 random problems the largest violation of the KKT conditions is 2 × 10⁻¹³, and the walk-forward backtest became about 60 times faster.
 
 **Risk parity** uses the same algorithm in both languages: cyclical coordinate descent on `½ x'Σx − Σ b_i ln x_i` over `x > 0`. The first-order condition `x_i (Σx)_i = b_i` means equal risk contributions when `b_i = 1/n`. Each coordinate update is the positive root of `Σ_ii x_i² + c_i x_i − b_i = 0`, with `c_i = Σ_{j≠i} Σ_ij x_j`. The result is then rescaled to sum to 1.
 
@@ -107,13 +114,15 @@ All problems are long-only and fully invested, with an optional cap: `Σ w_i = 1
 
 ## 11. Monte Carlo (`simulation.py`, `engine.monteCarlo`)
 
-The **bootstrap** builds future paths by drawing historical daily returns at random, with replacement. No distribution is assumed, so fat tails and skew in the data are kept. The **block bootstrap** draws runs of 20 consecutive days instead, which keeps short-term dependence such as volatility clustering. The chart shows the 5th, 25th, 50th, 75th and 95th percentile of wealth at each step, plus the share of paths ending below the starting value.
+The **bootstrap** builds future paths by drawing historical daily returns at random, with replacement. No distribution is assumed, so fat tails and skew in the data are kept. The **block bootstrap** draws runs of 20 consecutive days instead, which keeps short-term dependence such as volatility clustering. The chart shows the band that holds nine paths out of ten, the band that holds half, and the middle path. At any point you can read the share of paths above that value.
 
-The main limitation is the assumption that the future resembles the sample, including its average return.
+**The expected return is an input.** A bootstrap silently assumes that the future average equals the past one, and after a good decade that is generous. The `expected_return` option changes the average and nothing else: every daily growth factor is multiplied by `[(1 + g) / (1 + CAGR)]^(1/P)`. The compound growth of the sample becomes exactly `g`; the volatility, the shape of the tails and the order of the days stay the same. Move the slider to see how much the result depends on this one number.
 
 ## 12. Live market data (`market.py`, `update-data.yml`)
 
 **Universe.** `portfolio_analyzer/data/universe.json` lists the 158 tracked assets with name, category, quote currency and type, plus the exchange-rate tickers used for conversion and the default portfolio.
+
+**How often.** The workflow asks for a run every half hour in trading hours. GitHub does not promise to start scheduled runs on time, and drops many of them when it is busy: over 25 runs of the first version, scheduled every 30 minutes all day, the average distance was 6 hours and the longest 11. So nothing in the interface promises more than "several times a day", and the page always shows how old its prices are.
 
 **Download** (`market.update`). For each asset, in a pool of 4 threads:
 
@@ -162,6 +171,8 @@ The efficient frontier uses the same data to choose the weights and to judge the
 
 Two details worth studying. The "Your weights" rule with zero costs gives exactly the same returns as `portfolio.simulate` started on the same day (there is a test for it): the backtest machinery adds nothing by itself. And when no asset beat the risk-free rate in the window, maximum Sharpe is not meaningful (every Sharpe ratio is negative), so the rule holds the minimum-variance mix instead; without that rule Python's SLSQP and the browser's solver chose different, equally meaningless corners.
 
+**Is the difference real?** (`backtest.sharpe_bootstrap`, `models.sharpeBootstrap`) A few years of returns are one history among many that could have happened. The *circular block bootstrap* writes 1,000 others by joining random runs of 21 consecutive days. The same runs are used for every rule: this is what *paired* means. The rules hold the same assets, so they rise and fall together, and the pairing cancels that shared part. The interval of the *difference* between two Sharpe ratios is therefore much tighter than the two separate intervals suggest. If it contains zero, the data cannot say which rule is better. Both languages draw the runs from the same small random generator (mulberry32), so they give the same intervals.
+
 What you usually see: Max Sharpe's out-of-sample Sharpe is far below its in-sample value, with turnover several times higher than the other rules. That gap is estimation error, and it is the main argument for shrinkage, risk parity and Black-Litterman.
 
 ## 16. Volatility models and VaR backtesting (`riskmodels.py`)
@@ -186,7 +197,7 @@ For each episode: start price = last close on or before the start date (at most 
 
 The Kenneth French files are zipped CSVs in percent, with text before and after the daily table; `parse_french_csv` finds the header line that starts with a comma, reads rows that start with an 8-digit date and stops at the first line that does not. Momentum is "Mom" in the US file and "WML" in the international ones.
 
-Regression: y_t = r_p,t − RF_t on X_t = [1, Mkt-RF, SMB, HML, RMW, CMA, MOM] by OLS, β = (X'X)⁻¹X'y (Gauss-Jordan inverse with partial pivoting, identical steps in both languages). Daily returns have heteroskedasticity and some autocorrelation, so standard errors are **Newey-West**: S = Σ x_t x_t' e²_t + Σ_l w_l Σ_t e_t e_{t−l} (x_t x'_{t−l} + x_{t−l} x'_t), w_l = 1 − l/(L+1), L = ⌊4 (T/100)^(2/9)⌋, Var(β) = (X'X)⁻¹ S (X'X)⁻¹. Return attribution: β_k × mean(f_k) × 252. Alpha is annualized ×252. Because the factors are dollar returns, the dashboard rebuilds the portfolio in USD before regressing.
+Regression: y_t = r_p,t − RF_t on X_t = [1, Mkt-RF, SMB, HML, RMW, CMA, MOM] by OLS, β = (X'X)⁻¹X'y (Gauss-Jordan inverse with partial pivoting, identical steps in both languages). Daily returns have heteroskedasticity and some autocorrelation, so standard errors are **Newey-West**: S = Σ x_t x_t' e²_t + Σ_l w_l Σ_t e_t e_{t−l} (x_t x'_{t−l} + x_{t−l} x'_t), w_l = 1 − l/(L+1), L = ⌊4 (T/100)^(2/9)⌋, Var(β) = (X'X)⁻¹ S (X'X)⁻¹. Return attribution: β_k × mean(f_k) × P. Alpha is annualized × P, with P measured on the dates in common. Because the factors are dollar returns, the dashboard rebuilds the portfolio in USD before regressing.
 
 ## 19. Black-Litterman (`blacklitterman.py`)
 
@@ -200,25 +211,34 @@ Check yourself: with no views Σ_post = (1 + τ)Σ, and maximizing Sharpe on π 
 
 ## 20. The web dashboard
 
-- `engine.js`: calculations only, no DOM. It loads in Node too (`module.exports`), which makes the parity tests possible.
+Plain JavaScript, no libraries and no build step: what is in `docs/` is what the browser runs.
+
+**One idea holds the interface together: the period on the timeline is the period of every number.** Zooming a chart, dragging the timeline, clicking a crisis and typing a date all end in the same function (`setRange` in `app.js`), and everything is computed again on those dates. There is no "visual zoom" that leaves the numbers behind.
+
+- `engine.js` and `models.js`: calculations only, no DOM. They load in Node too (`module.exports`), which makes the parity tests possible.
 - `live.js`: data loading, quote merge, currency conversion, alignment.
-- `charts.js`: Chart.js setup and every chart. Custom plugins:
-  - **linkedCrosshair** stores the hovered date and redraws every time chart, so one hairline moves across all of them;
-  - **bands** shades the maximum drawdown on the growth chart and keeps its label inside the plot;
-  - **endLabels** and **pointLabels** place names next to lines and points without overlaps (greedy placement with collision checks);
-  - **vlines** draws VaR and CVaR on the histogram;
-  - **reveal** clips the plot area and widens the clip frame by frame, which animates thousands of points at almost no cost.
-- **Zoom.** chartjs-plugin-zoom handles drag, pinch and Ctrl+wheel. `syncZoom` converts the zoomed index range to dates and applies the same dates to the other time charts (their labels differ: rolling charts start later). One subtle point: the plugin calls `onZoomComplete` from `resetZoom` too, so `resetZoom` sets a guard flag, otherwise a reset would be recorded as a zoom over the old data.
-- `app.js`: state, controls, ticker search (keyboard-accessible combobox), shareable URL (`#p=SPY:40,TLT:30&b=ACWI&c=EUR…`), KPI tiles that count up to new values, live price cards and market tape, a check for new data every 5 minutes, and a fallback to simulated data.
+- `kit.js`: the charts, drawn on canvas. A chart is described by data (dates, a list of *marks*, an axis); the kit decides how to draw it.
+  - **Two layers.** The lines are on one canvas and the crosshair on another above it, so pointing at a chart never redraws thousands of points.
+  - **Morph.** When the data changes, the new and the old series are resampled on the same grid and the chart moves from one to the other, axes included. When there is nothing to start from, it is *revealed* from left to right.
+  - **Measuring and zoom.** A drag selects two dates and asks the section what happened between them (`measure`). Ctrl + wheel and pinch call `onGesture` with a factor and an anchor, and the app turns them into a new period.
+  - **Linked hover.** Charts with dates share the day under the pointer.
+  - **End labels** are placed next to the end of each line and pushed apart when they would overlap.
+  - **Keyboard.** A chart takes the focus; the arrows move the crosshair and a live region reads the values to screen readers.
+- `app.js`: state, controls, search, period history, languages, the link (`#p=SPY:40,TLT:30&b=ACWI&c=EUR…`), the PDF report. `sections.js`: one function for each tab, which runs only when the tab is open.
+- **Speed.** While a slider or the timeline is moving, `compute` runs in *light* mode: what is on screen, once per frame, without the optimizers. When the movement ends, everything else follows. The full analysis of four assets over ten years took 17 ms in the test environment.
+- **Languages** (`i18n.js`). The English text is the key: `T("Worst fall")` returns the text in the current language. Numbers and dates follow (decimal comma, month names). A new language is one file in `js/lang/`, and the test says which texts are missing.
+- **Color.** Assets take the eight colors of a palette checked for color blindness on both backgrounds, always in the same order; from the ninth on, lines are dashed. The portfolio is always the text color, and the blue-violet accent is only for things you can operate.
 - Asset names come from data files, so they are inserted with `textContent`, never as HTML.
-- With `prefers-reduced-motion`, Chart.js animations, the reveal and the tape are turned off.
+- With `prefers-reduced-motion`, nothing moves by itself.
 
 ## 21. Testing strategy
 
 - **Known values**: drawdown on a hand-made path, CAGR of a constant return, Sharpe and Sortino computed by hand.
 - **Properties**: risk contributions sum to volatility; risk parity equalizes them; minimum variance beats 3,000 random portfolios; maximum Sharpe beats them too and respects the cap; the frontier increases; buy and hold equals the weighted price ratio.
+- **Languages** (`tests/test_languages.py`): collects every text of the interface and checks that each exists in Italian and French, with the same placeholders, and that no translation is left without a text.
 - **Market data with a fake provider** (`tests/test_market.py`): payloads, deduplication, market status, history not downloaded twice while fresh, stale assets keep their data, a total outage does not overwrite the manifest, exchange currency wins over the universe file, simulated data has the live format.
-- **Parity**: `tests/test_js_parity.py` runs `engine.js` in Node through `tests/js_runner.js`: four full-report scenarios, time series, frontier, currency conversion with gaps in the rates, alignment and an external benchmark. Metrics must match to 1e-9 relative (1e-7 for the two VaR measures that use the inverse normal), minimum variance and risk parity weights to about 1e-6, and the maximum Sharpe ratio to 1e-6 (its weights within 0.2 percentage points, because the ratio is flat near its maximum).
+- **Parity**: `tests/test_js_parity.py` and `tests/test_models_parity.py` run the two JavaScript files in Node through `tests/js_runner.js`: full reports, time series, worst falls, frontier, optimizers, backtests with their bootstrap intervals, VaR models, stress tests, factor regressions, Black-Litterman, currency conversion with gaps in the rates and alignment. Metrics must match to 1e-9 relative (1e-7 for the two VaR measures that use the inverse normal).
+- **Browser** (`tests/e2e`): Chromium opens every tab in every language, drags, zooms, clicks a crisis, plays, imports files, prints and exports, on a desktop and on a phone. Any error in the console fails the test.
 
 ## 22. Exercises
 
@@ -229,7 +249,7 @@ Check yourself: with no views Σ_post = (1 + τ)Σ, and maximizing Sharpe on π 
 5. Prove on paper the buy-and-hold identity in section 8.
 6. Add an option for log returns in `metrics.py` and explain why the portfolio simulation must keep simple returns.
 7. Add transaction costs to `portfolio.simulate`: a cost proportional to turnover `Σ|w_target − w_drifted|` on each rebalancing date.
-8. Implement Ledoit-Wolf shrinkage of the covariance matrix and compare the minimum variance weights before and after.
+8. Switch the covariance from Ledoit-Wolf to sample on the Optimize tab with 12 assets and one year of data. Which weights change most, and what does δ say?
 9. In the dashboard, build the same portfolio in USD and in EUR. Which metrics change, and why does correlation with a US benchmark move?
 10. Spread the daily history refresh over several runs in `market.update` (for example at most 40 assets per run), so the source never sees 158 history downloads at once.
 11. Set the backtest lookback to 1 year and then 3 years. Which rule is most sensitive to it, and why?

@@ -74,7 +74,7 @@ def simulate(
     return returns, pd.DataFrame(held, index=dates, columns=assets)
 
 
-def annualized_moments(asset_returns: pd.DataFrame, periods_per_year: int = PERIODS_PER_YEAR):
+def annualized_moments(asset_returns: pd.DataFrame, periods_per_year: float = PERIODS_PER_YEAR):
     """Arithmetic mean returns and covariance matrix, both annualized."""
     mu = asset_returns.mean().to_numpy() * periods_per_year
     cov = asset_returns.cov(ddof=1).to_numpy() * periods_per_year
@@ -102,12 +102,12 @@ def diversification_ratio(weights: np.ndarray, cov: np.ndarray) -> float:
     return float(weights @ np.sqrt(np.diag(cov)) / math.sqrt(weights @ cov @ weights))
 
 
-def rolling_volatility(returns: pd.Series, window: int, periods_per_year: int = PERIODS_PER_YEAR) -> pd.Series:
+def rolling_volatility(returns: pd.Series, window: int, periods_per_year: float = PERIODS_PER_YEAR) -> pd.Series:
     return returns.rolling(window).std(ddof=1).iloc[window - 1:] * math.sqrt(periods_per_year)
 
 
 def rolling_sharpe(
-    returns: pd.Series, window: int, rf: float = 0.0, periods_per_year: int = PERIODS_PER_YEAR
+    returns: pd.Series, window: int, rf: float = 0.0, periods_per_year: float = PERIODS_PER_YEAR
 ) -> pd.Series:
     excess = returns - per_period_rate(rf, periods_per_year)
     roll = excess.rolling(window)

@@ -20,5 +20,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The file docs/vendor/chart.umd.min.js is Chart.js, (c) Chart.js Contributors,
-also released under the MIT License (see docs/vendor/CHARTJS-LICENSE.md).
+The fonts in docs/vendor/fonts (IBM Plex Sans and Newsreader) are not covered by
+this license: they are released under the SIL Open Font License 1.1, see the
+license files in that folder.

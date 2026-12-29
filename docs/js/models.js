@@ -11,7 +11,7 @@
 })(typeof self !== "undefined" ? self : this, function (E) {
   "use strict";
 
-  var P = E.P;
+  var DEFAULT_P = E.P;
 
   function zeros(n) { var a = new Array(n); for (var i = 0; i < n; i++) a[i] = 0; return a; }
   function matrix(n, m) { var a = []; for (var i = 0; i < n; i++) a.push(zeros(m)); return a; }
@@ -52,45 +52,13 @@
   }
 
   // ------------------------------------------------------------ covariance
-  function sampleCovariance(ar) { return E.annualizedMoments(ar).cov; }
+  function sampleCovariance(ar, P) { return E.annualizedMoments(ar, P).cov; }
 
-  /* Ledoit-Wolf shrinkage towards the constant-correlation matrix (covariance.ledoit_wolf). */
-  function ledoitWolf(ar) {
-    var n = ar.length, t = ar[0].length, i, j, k;
-    if (t < 2) throw new Error("Ledoit-Wolf needs at least two observations.");
-    var x = ar.map(function (r) { var m = E.mean(r); return r.map(function (v) { return v - m; }); });
-    var s = matrix(n, n);
-    for (i = 0; i < n; i++) for (j = 0; j < n; j++) s[i][j] = dot(x[i], x[j]) / t;
-    var v = s.map(function (row, ii) { return row[ii]; }), sd = v.map(Math.sqrt);
-    if (n === 1) return { cov: [[s[0][0] * P]], delta: 0 };
-    var corrSum = 0;
-    for (i = 0; i < n; i++) for (j = 0; j < n; j++) corrSum += s[i][j] / (sd[i] * sd[j]);
-    var rbar = (corrSum - n) / (n * (n - 1));
-    var target = matrix(n, n);
-    for (i = 0; i < n; i++) for (j = 0; j < n; j++) target[i][j] = i === j ? v[i] : rbar * sd[i] * sd[j];
-    var y = x.map(function (r) { return r.map(function (q) { return q * q; }); });
-    var piMat = matrix(n, n), piHat = 0;
-    for (i = 0; i < n; i++) for (j = 0; j < n; j++) { piMat[i][j] = dot(y[i], y[j]) / t - s[i][j] * s[i][j]; piHat += piMat[i][j]; }
-    var x3 = x.map(function (r) { return r.map(function (q) { return q * q * q; }); });
-    var rhoOff = 0;
-    for (i = 0; i < n; i++) for (j = 0; j < n; j++) {
-      if (i === j) continue;
-      var thIJ = dot(x3[i], x[j]) / t - v[i] * s[i][j], thJI = dot(x3[j], x[i]) / t - v[j] * s[j][i];
-      rhoOff += rbar / 2 * (Math.sqrt(v[j] / v[i]) * thIJ + Math.sqrt(v[i] / v[j]) * thJI);
-    }
-    var rhoHat = 0; for (i = 0; i < n; i++) rhoHat += piMat[i][i]; rhoHat += rhoOff;
-    var gamma = 0;
-    for (i = 0; i < n; i++) for (j = 0; j < n; j++) gamma += Math.pow(target[i][j] - s[i][j], 2);
-    if (!(gamma > 0)) return { cov: s.map(function (row) { return row.map(function (q) { return q * P; }); }), delta: 0 };
-    var delta = Math.max(0, Math.min(1, (piHat - rhoHat) / gamma / t));
-    var cov = matrix(n, n);
-    for (i = 0; i < n; i++) for (k = 0; k < n; k++) cov[i][k] = (delta * target[i][k] + (1 - delta) * s[i][k]) * P;
-    return { cov: cov, delta: delta };
-  }
+  var ledoitWolf = E.ledoitWolf;
 
-  function estimateCov(ar, method) {
-    if (method === "sample") return sampleCovariance(ar);
-    if (method === "ledoit_wolf") return ledoitWolf(ar).cov;
+  function estimateCov(ar, method, P) {
+    if (method === "sample") return sampleCovariance(ar, P);
+    if (method === "ledoit_wolf") return ledoitWolf(ar, P).cov;
     throw new Error("Unknown covariance estimator: " + method);
   }
 
@@ -100,11 +68,11 @@
 
   function windowOf(ar, from, to) { return ar.map(function (r) { return r.slice(from, to); }); }
 
-  function strategyWeights(strategy, win, target, estimator, rfA, cap) {
+  function strategyWeights(strategy, win, target, estimator, rfA, cap, P, covs, at) {
     var n = win.length;
     if (strategy === "your_weights") return target.slice();
     if (strategy === "equal_weight") return win.map(function () { return 1 / n; });
-    var cov = estimateCov(win, estimator);
+    var cov = covs[at] || (covs[at] = estimateCov(win, estimator, P)); // shared by the three optimizers
     if (strategy === "min_variance") return E.minVariance(cov, cap);
     if (strategy === "risk_parity") return E.riskParity(cov);
     if (strategy === "max_sharpe") {
@@ -127,6 +95,33 @@
     return flags;
   }
 
+  /* Paired circular block bootstrap of the Sharpe ratios (backtest.sharpe_bootstrap):
+     95% interval of each rule, and of its difference from the reference rule. */
+  function sharpeBootstrap(strategies, rf, P, reference, nBoot, block, seed) {
+    reference = reference || "your_weights"; nBoot = nBoot || 1000;
+    var names = Object.keys(strategies), n = strategies[names[0]].returns.length, size = Math.min(block || 21, n);
+    var nBlocks = Math.floor(n / size), m = nBlocks * size, rnd = E.mulberry32(seed || 17), rfp = E.perPeriodRate(rf, P);
+    var starts = new Int32Array(nBoot * nBlocks), i, b, sh = {}, out = {};
+    for (i = 0; i < starts.length; i++) starts[i] = Math.floor(rnd() * n);
+    names.forEach(function (k) {
+      var r = strategies[k].returns, c1 = new Float64Array(n + size + 1), c2 = new Float64Array(n + size + 1);
+      for (i = 0; i < n + size; i++) { var x = r[i % n] - rfp; c1[i + 1] = c1[i] + x; c2[i + 1] = c2[i] + x * x; }
+      sh[k] = new Float64Array(nBoot);
+      for (b = 0; b < nBoot; b++) {
+        var s1 = 0, s2 = 0;
+        for (i = 0; i < nBlocks; i++) { var s = starts[b * nBlocks + i]; s1 += c1[s + size] - c1[s]; s2 += c2[s + size] - c2[s]; }
+        var sd = Math.sqrt(Math.max(s2 - s1 * s1 / m, 0) / (m - 1));
+        sh[k][b] = sd > 0 ? s1 / m / sd * Math.sqrt(P) : 0;
+      }
+    });
+    names.forEach(function (k) {
+      var d = sh[reference] ? Array.prototype.map.call(sh[k], function (v, j) { return v - sh[reference][j]; }) : null;
+      out[k] = { sharpe_low: E.quantile(sh[k], 0.025), sharpe_high: E.quantile(sh[k], 0.975),
+        sharpe_diff_low: d ? E.quantile(d, 0.025) : null, sharpe_diff_high: d ? E.quantile(d, 0.975) : null };
+    });
+    return out;
+  }
+
   /* Walk-forward backtest (backtest.walk_forward). ar[asset][day], dates[day] (dates of the returns). */
   function walkForward(ar, dates, target, opts) {
     opts = opts || {};
@@ -137,9 +132,9 @@
     var T = ar[0].length, n = ar.length;
     var first = Math.max(lookback, opts.start || 0);
     if (T - first < 21) throw new Error("Not enough history for this lookback: pick a shorter lookback or a longer period.");
-    var flags = rebalanceFlags(dates, rule), rfA = E.perPeriodRate(rf) * P, out = {};
+    var P = E.periodsPerYear(dates), flags = rebalanceFlags(dates, rule), rfA = E.perPeriodRate(rf, P) * P, out = {}, covs = {};
     strategies.forEach(function (st) {
-      var w = strategyWeights(st, windowOf(ar, first - lookback, first), target, estimator, rfA, cap);
+      var w = strategyWeights(st, windowOf(ar, first - lookback, first), target, estimator, rfA, cap, P, covs, first);
       var rets = new Array(T - first), turnoverTotal = 0, history = [[dates[first - 1], w.slice()]];
       for (var t = first; t < T; t++) {
         var rp = 0, j;
@@ -147,7 +142,7 @@
         var drifted = new Array(n);
         for (j = 0; j < n; j++) drifted[j] = w[j] * (1 + ar[j][t]) / (1 + rp);
         if (flags[t] && t < T - 1) {
-          var nw = strategyWeights(st, windowOf(ar, t - lookback + 1, t + 1), target, estimator, rfA, cap);
+          var nw = strategyWeights(st, windowOf(ar, t - lookback + 1, t + 1), target, estimator, rfA, cap, P, covs, t + 1);
           var turnover = 0;
           for (j = 0; j < n; j++) turnover += Math.abs(nw[j] - drifted[j]);
           turnoverTotal += turnover;
@@ -159,14 +154,16 @@
         }
         rets[t - first] = rp;
       }
-      var s = E.summary(rets, rf, 0.95), years = rets.length / P;
+      var s = E.summary(rets, rf, 0.95, P), years = rets.length / P;
       out[st] = {
         name: STRATEGY_NAMES[st], returns: rets, cagr: s.cagr, volatility: s.volatility, sharpe: s.sharpe,
         max_drawdown: s.max_drawdown, turnover: years > 0 ? turnoverTotal / years : null, weights: history
       };
     });
+    var boot = sharpeBootstrap(out, rf, P);
+    Object.keys(out).forEach(function (k) { Object.assign(out[k], boot[k]); });
     return {
-      start: dates[first], end: dates[T - 1], observations: T - first, dates: dates.slice(first),
+      start: dates[first], end: dates[T - 1], observations: T - first, periods_per_year: P, dates: dates.slice(first),
       settings: { lookback: lookback, rebalance: rule, estimator: estimator, cost_bps: cost * 10000, rf: rf, max_weight: cap },
       strategies: out
     };
@@ -196,7 +193,8 @@
   }
 
   /* GARCH(1,1) with variance targeting, deterministic pattern search (riskmodels.garch_fit). */
-  function garchFit(r) {
+  function garchFit(r, P) {
+    P = P || DEFAULT_P;
     var mu = E.mean(r), e = r.map(function (v) { return v - mu; }), v = 0;
     for (var i = 0; i < e.length; i++) v += e[i] * e[i];
     v /= e.length;
@@ -215,10 +213,10 @@
         if (da < 1e-5 && dp < 1e-6) break;
       }
     }
-    return { mu: mu, omega: v * (1 - p), alpha: a, beta: p - a, persistence: p, long_run_vol: Math.sqrt(v * 252), loglik: best };
+    return { mu: mu, omega: v * (1 - p), alpha: a, beta: p - a, persistence: p, long_run_vol: Math.sqrt(v * P), loglik: best };
   }
 
-  function varForecasts(r, level, window, garchMin, refit, lam) {
+  function varForecasts(r, level, window, garchMin, refit, lam, P) {
     level = level || 0.95; window = window || 250; garchMin = garchMin || 500; refit = refit || 250;
     var n = r.length, z = E.normInv(1 - level), out = {}, t;
     MODELS.forEach(function (m) { out[m] = new Array(n).fill(NaN); });
@@ -237,13 +235,13 @@
     };
     var fits = [];
     if (n > garchMin) {
-      var params = garchFit(r.slice(0, garchMin));
+      var params = garchFit(r.slice(0, garchMin), P);
       fits.push(Object.assign({ date_index: garchMin }, params));
       var g = params.omega / (1 - params.persistence);
       for (t = 0; t < n; t++) {
         if (t >= garchMin) {
           if (t > garchMin && (t - garchMin) % refit === 0) {
-            params = garchFit(r.slice(0, t));
+            params = garchFit(r.slice(0, t), P);
             fits.push(Object.assign({ date_index: t }, params));
           }
           out.garch[t] = -(params.mu + z * Math.sqrt(g));
@@ -293,9 +291,9 @@
   }
 
   /* riskmodels.var_backtest */
-  function varBacktest(r, level, start, window, garchMin, refit) {
+  function varBacktest(r, level, start, window, garchMin, refit, P) {
     level = level || 0.95; window = window || 250; garchMin = garchMin || 500; refit = refit || 250;
-    var fc = varForecasts(r, level, window, garchMin, refit);
+    var fc = varForecasts(r, level, window, garchMin, refit, undefined, P);
     var first = Math.max(start || 0, window, garchMin);
     if (r.length - first < 100) throw new Error("The VaR backtest needs at least 100 days after the first two years of data.");
     var p = 1 - level, days = r.length - first, models = {};
@@ -321,17 +319,17 @@
 
   // ---------------------------------------------------------------- stress
   var SCENARIOS = [
-    { id: "dotcom", name: "Dot-com bust", start: "2000-03-24", end: "2002-10-09", about: "Technology shares collapse after the late-1990s bubble." },
-    { id: "gfc", name: "Global financial crisis", start: "2007-10-09", end: "2009-03-09", about: "US housing and bank losses turn into a global credit crisis; Lehman fails in September 2008." },
-    { id: "euro2011", name: "Euro debt crisis and US downgrade", start: "2011-04-29", end: "2011-10-03", about: "Doubts about Greece, Italy and Spain; S&P cuts the US credit rating in August 2011." },
-    { id: "taper", name: "Taper tantrum", start: "2013-05-21", end: "2013-06-24", about: "Bond yields jump when the Fed signals it will slow its bond purchases." },
-    { id: "china2015", name: "China devaluation and oil slump", start: "2015-08-17", end: "2016-02-11", about: "The yuan devaluation and a falling oil price hit global growth expectations." },
-    { id: "volmageddon", name: "Volatility spike", start: "2018-01-26", end: "2018-02-08", about: "A sudden jump in volatility wipes out short-volatility funds." },
-    { id: "q4_2018", name: "Q4 2018 sell-off", start: "2018-09-20", end: "2018-12-24", about: "Fed rate hikes and US-China trade tensions." },
-    { id: "covid", name: "Covid-19 crash", start: "2020-02-19", end: "2020-03-23", about: "The fastest 30% fall in S&P 500 history as the pandemic spreads." },
-    { id: "rates2022", name: "2022 inflation and rate hikes", start: "2022-01-03", end: "2022-10-12", about: "Shares and bonds fall together as central banks raise rates quickly." },
-    { id: "carry2024", name: "Yen carry-trade unwind", start: "2024-07-16", end: "2024-08-05", about: "A stronger yen forces investors to close positions funded in yen." },
-    { id: "tariffs2025", name: "US tariff shock", start: "2025-04-02", end: "2025-04-08", about: "Markets fall after the US announces broad import tariffs on 2 April 2025." }
+    { id: "dotcom", name: "Dot-com bust", short: "Dot-com", start: "2000-03-24", end: "2002-10-09", about: "Technology shares collapse after the late-1990s bubble." },
+    { id: "gfc", name: "Global financial crisis", short: "2008", start: "2007-10-09", end: "2009-03-09", about: "US housing and bank losses turn into a global credit crisis; Lehman fails in September 2008." },
+    { id: "euro2011", name: "Euro debt crisis and US downgrade", short: "Euro crisis", start: "2011-04-29", end: "2011-10-03", about: "Doubts about Greece, Italy and Spain; S&P cuts the US credit rating in August 2011." },
+    { id: "taper", name: "Taper tantrum", short: "Taper", start: "2013-05-21", end: "2013-06-24", about: "Bond yields jump when the Fed signals it will slow its bond purchases." },
+    { id: "china2015", name: "China devaluation and oil slump", short: "China", start: "2015-08-17", end: "2016-02-11", about: "The yuan devaluation and a falling oil price hit global growth expectations." },
+    { id: "volmageddon", name: "Volatility spike", short: "Volatility", start: "2018-01-26", end: "2018-02-08", about: "A sudden jump in volatility wipes out short-volatility funds." },
+    { id: "q4_2018", name: "Q4 2018 sell-off", short: "Q4 2018", start: "2018-09-20", end: "2018-12-24", about: "Fed rate hikes and US-China trade tensions." },
+    { id: "covid", name: "Covid-19 crash", short: "Covid-19", start: "2020-02-19", end: "2020-03-23", about: "The fastest 30% fall in S&P 500 history as the pandemic spreads." },
+    { id: "rates2022", name: "2022 inflation and rate hikes", short: "2022 rates", start: "2022-01-03", end: "2022-10-12", about: "Shares and bonds fall together as central banks raise rates quickly." },
+    { id: "carry2024", name: "Yen carry-trade unwind", short: "Yen", start: "2024-07-16", end: "2024-08-05", about: "A stronger yen forces investors to close positions funded in yen." },
+    { id: "tariffs2025", name: "US tariff shock", short: "Tariffs", start: "2025-04-02", end: "2025-04-08", about: "Markets fall after the US announces broad import tariffs on 2 April 2025." }
   ];
 
   function priceOnOrBefore(s, date) {
@@ -364,7 +362,8 @@
   var FACTORS = ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "MOM"];
 
   /* factors.regression: OLS with Newey-West standard errors. f[t][k]. */
-  function factorRegression(y, f, names, lags) {
+  function factorRegression(y, f, names, lags, P) {
+    P = P || DEFAULT_P;
     var T = y.length, K = names.length, i, j, t;
     if (T < 60) throw new Error("The factor regression needs at least 60 days in common with the factor data.");
     var X = f.map(function (row) { return [1].concat(row); }), Xt = transpose(X);
@@ -406,7 +405,7 @@
       if (row.some(function (v) { return v === null || v === undefined || v !== v; })) return;
       y.push(returns[t] - payload.factors.RF[i]); f.push(row); used.push(d);
     });
-    var res = factorRegression(y, f, names);
+    var res = factorRegression(y, f, names, undefined, E.periodsPerYear(used));
     res.start = used[0]; res.end = used[used.length - 1];
     return res;
   }
@@ -444,7 +443,7 @@
   return {
     inverse: inverse, erfc: erfc,
     sampleCovariance: sampleCovariance, ledoitWolf: ledoitWolf, estimateCov: estimateCov,
-    STRATEGIES: STRATEGIES, STRATEGY_NAMES: STRATEGY_NAMES, walkForward: walkForward,
+    STRATEGIES: STRATEGIES, STRATEGY_NAMES: STRATEGY_NAMES, walkForward: walkForward, sharpeBootstrap: sharpeBootstrap,
     MODELS: MODELS, MODEL_NAMES: MODEL_NAMES, ewmaVariance: ewmaVariance, garchFit: garchFit,
     varForecasts: varForecasts, kupiec: kupiec, christoffersen: christoffersen, binomialCdf: binomialCdf,
     trafficLight: trafficLight, varBacktest: varBacktest,

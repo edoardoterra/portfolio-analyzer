@@ -1,7 +1,7 @@
 """Market data: the tracked universe, downloads from Yahoo Finance, currency conversion.
 
-The GitHub workflow (.github/workflows/update-data.yml) runs ``update()`` every
-30 minutes and publishes the result on the ``data`` branch:
+The GitHub workflow (.github/workflows/update-data.yml) runs ``update()`` several
+times a day and publishes the result on the ``data`` branch:
 
     manifest.json            every asset with its latest quote, intraday sparkline and data checks
     history/<SYMBOL>.json    daily close and adjusted close since 2000 (or the first trading day)
@@ -31,17 +31,17 @@ META_KEYS = (
     "exchangeTimezoneName", "regularMarketPrice", "regularMarketTime", "previousClose", "currentTradingPeriod",
 )
 SPARK_POINTS = 96
-HISTORY_START = "2000-01-01"   # long enough for the dot-com and 2008 stress scenarios
-HISTORY_VERSION = 2            # bump to force every history to be downloaded again
+HISTORY_START = "2000-01-01"  # long enough for the dot-com and 2008 stress scenarios
+HISTORY_VERSION = 2  # bump to force every history to be downloaded again
 HISTORY_KEYS = ("history_fetched_at", "history_start", "history_version", "first_date", "last_date", "points", "quality")
-MAX_CUSTOM = 100               # cap on tickers added through issue requests
+MAX_CUSTOM = 100  # cap on tickers added through issue requests
 SYMBOL_RE = re.compile(r"^[A-Z0-9^][A-Z0-9.\-=^]{0,14}$")
 MOVE_LIMIT = {"crypto": 0.5, "fx": 0.1, "^VIX": 1.5}  # by type or symbol; 0.35 for everything else
-
 
 # --------------------------------------------------------------------------- #
 # Universe and file names
 # --------------------------------------------------------------------------- #
+
 
 def load_universe(path: Path = UNIVERSE_PATH) -> dict:
     with open(path, encoding="utf-8") as fh:
@@ -74,6 +74,7 @@ def _iso(value) -> str | None:
 # Provider
 # --------------------------------------------------------------------------- #
 
+
 class YahooProvider:
     """Thin wrapper around yfinance (imported only when used)."""
 
@@ -104,6 +105,7 @@ def _with_retries(fn, sleep=time.sleep, attempts: int = 3, waits=(2, 6)):
 # --------------------------------------------------------------------------- #
 # Payloads
 # --------------------------------------------------------------------------- #
+
 
 def history_payload(symbol: str, frame: pd.DataFrame, meta: dict, fetched_at: str | None, start: str | None = None) -> dict:
     """Daily close and adjusted close by local exchange date (one row per date), from ``start`` on."""
@@ -177,6 +179,7 @@ def _market_open(meta: dict, now: datetime) -> bool | None:
     start, end = period.get("start"), period.get("end")
     if start is None or end is None:
         return None
+
     def to_ts(v):
         return pd.Timestamp(v, unit="s", tz="UTC") if isinstance(v, (int, float)) else pd.Timestamp(v).tz_convert("UTC")
 
@@ -213,6 +216,7 @@ def quote_payload(frame: pd.DataFrame, meta: dict, now: datetime) -> dict:
 # --------------------------------------------------------------------------- #
 # Update
 # --------------------------------------------------------------------------- #
+
 
 def _read_json(path: Path):
     try:
@@ -310,7 +314,6 @@ def update(
         "updated_at": stamp,
         "source": "Yahoo Finance via yfinance",
         "simulated": False,
-        "refresh_minutes": 30,
         "counts": counts,
         "fx_usd_per": universe["fx_usd_per"],
         "featured": universe["featured"],
@@ -327,6 +330,7 @@ def update(
 # Simulated dataset (offline development and tests)
 # --------------------------------------------------------------------------- #
 
+
 _PROFILE = {  # annual drift, volatility, loading on a common market factor
     "Indices": (0.07, 0.17, 0.9), "US ETFs": (0.08, 0.17, 0.9), "Sector ETFs": (0.08, 0.22, 0.8),
     "Factor ETFs": (0.08, 0.16, 0.9), "Bond ETFs": (0.03, 0.07, -0.1), "Real assets": (0.04, 0.18, 0.2),
@@ -334,6 +338,13 @@ _PROFILE = {  # annual drift, volatility, loading on a common market factor
     "Italian stocks": (0.07, 0.27, 0.7), "Asian stocks": (0.06, 0.28, 0.6), "Currencies": (0.0, 0.08, 0.1),
     "Crypto": (0.25, 0.65, 0.4),
 }
+# Market falls placed on the dates of the stress scenarios, so that simulated charts look like history.
+_SIMULATED_FALLS = [
+    ("2000-03-24", "2002-10-09", -0.45), ("2007-10-09", "2009-03-09", -0.52), ("2011-04-29", "2011-10-03", -0.18),
+    ("2013-05-21", "2013-06-24", -0.05), ("2015-08-17", "2016-02-11", -0.13), ("2018-01-26", "2018-02-08", -0.09),
+    ("2018-09-20", "2018-12-24", -0.18), ("2020-02-19", "2020-03-23", -0.33), ("2022-01-03", "2022-10-12", -0.24),
+    ("2024-07-16", "2024-08-05", -0.08), ("2025-04-02", "2025-04-08", -0.11),
+]
 _LEVEL = {"Currencies": 1.1, "Indices": 5000, "Crypto": 30000}
 
 
@@ -346,14 +357,22 @@ def simulate_dataset(out_dir: Path, universe: dict | None = None, now: datetime 
     end = pd.Timestamp(now.date())
     business = pd.bdate_range(HISTORY_START, end)
     calendar = pd.date_range(HISTORY_START, end)
-    market = rng.standard_normal(len(calendar)) / math.sqrt(252)
+    market = rng.standard_normal(len(calendar))
+    calm = np.ones(len(calendar), dtype=bool)
+    daily = 0.17 / math.sqrt(252)
+    for a, b, fall in _SIMULATED_FALLS:
+        inside = np.asarray((calendar > a) & (calendar <= b))
+        calm &= ~inside
+        shocks = market[inside] * 1.7  # more volatile, and losing ``fall`` for a fund that tracks the market
+        market[inside] = shocks - shocks.mean() + math.log1p(fall) / (inside.sum() * 5 / 7) / daily
+    market[calm] -= market.sum() / calm.sum()  # the rallies in between make up for it
     stamp = _iso(now)
     assets = []
     for asset in universe["assets"]:
         mu, sigma, beta = _PROFILE[asset["category"]]
         dates = calendar if asset["type"] == "crypto" else business
         idx = calendar.get_indexer(dates)
-        z = beta * market[idx] * math.sqrt(252) + math.sqrt(max(1e-6, 1 - beta**2)) * rng.standard_normal(len(dates))
+        z = beta * market[idx] + math.sqrt(max(1e-6, 1 - beta**2)) * rng.standard_normal(len(dates))
         dt = 1 / 252
         log_r = (mu - 0.5 * sigma**2) * dt + sigma * math.sqrt(dt) * z
         level = _LEVEL.get(asset["category"], 100) * rng.uniform(0.5, 1.5)
@@ -372,7 +391,7 @@ def simulate_dataset(out_dir: Path, universe: dict | None = None, now: datetime 
                             "market_open": asset["type"] == "crypto", "spark": [_sig(v, 6) for v in spark]})
         assets.append(entry)
     manifest = {"updated_at": stamp, "source": "SIMULATED prices for development (not market data)",
-                "simulated": True, "refresh_minutes": 30, "counts": {"ok": len(assets), "stale": 0, "error": 0},
+                "simulated": True, "counts": {"ok": len(assets), "stale": 0, "error": 0},
                 "fx_usd_per": universe["fx_usd_per"], "featured": universe["featured"],
                 "default_portfolio": universe["default_portfolio"],
                 "default_benchmark": universe["default_benchmark"], "assets": assets}
@@ -383,6 +402,7 @@ def simulate_dataset(out_dir: Path, universe: dict | None = None, now: datetime 
 # --------------------------------------------------------------------------- #
 # Currency conversion and alignment (mirrored in docs/js/engine.js)
 # --------------------------------------------------------------------------- #
+
 
 def usd_per_unit(fx_histories: dict[str, pd.Series], fx_config: dict) -> dict[str, pd.Series]:
     """USD value of one unit of each currency, from the FX price series."""
@@ -468,6 +488,7 @@ def prices_from_yahoo(
 # --------------------------------------------------------------------------- #
 # Ticker requests (.github/workflows/request-ticker.yml)
 # --------------------------------------------------------------------------- #
+
 
 _TYPES = {"EQUITY": "stock", "ETF": "etf", "MUTUALFUND": "etf", "INDEX": "index",
           "CURRENCY": "fx", "CRYPTOCURRENCY": "crypto"}

@@ -56,15 +56,18 @@ def _extras(args, prices, report: dict) -> None:
     if args.backtest:
         target = portfolio.normalize_weights(weights, list(prices.columns))
         bt = backtest.walk_forward(prices.pct_change().iloc[1:], target, lookback=args.lookback, cost_bps=args.cost_bps,
-                                   rf=args.risk_free, max_weight=max(args.max_weight, 1 / len(target)))
+                                   rf=args.risk_free, max_weight=max(args.max_weight, 1 / len(target)),
+                                   estimator=args.covariance)
         print(f"\nOut-of-sample backtest {bt['start']} to {bt['end']} (lookback {args.lookback} days, "
-              f"Ledoit-Wolf covariance, {args.cost_bps:g} bp costs, monthly):")
+              f"{args.covariance} covariance, {args.cost_bps:g} bp costs, monthly):")
         for st in bt["strategies"].values():
-            print(f"  {st['name']:14s} CAGR {st['cagr']:7.2%}  vol {st['volatility']:6.2%}  Sharpe {st['sharpe']:5.2f}  "
-                  f"max DD {st['max_drawdown']:7.2%}  turnover {st['turnover']:6.0%}/yr")
+            print(f" {st['name']:14s} CAGR {st['cagr']:7.2%} vol {st['volatility']:6.2%} Sharpe {st['sharpe']:5.2f} "
+                  f"[{st['sharpe_low']:5.2f}, {st['sharpe_high']:5.2f}] "
+                  f"max DD {st['max_drawdown']:7.2%} turnover {st['turnover']:6.0%}/yr")
     if args.var_test:
         rp, _ = portfolio.simulate(prices, weights, args.rebalance)
-        vt = riskmodels.var_backtest(rp.to_numpy(), args.var_level)
+        vt = riskmodels.var_backtest(rp.to_numpy(), args.var_level,
+                                     periods_per_year=report["period"]["periods_per_year"])
         print(f"\nVaR {args.var_level:.0%} model backtest over {vt['days']} days:")
         for m in vt["models"].values():
             print(f"  {m['name']:11s} breaches {m['breaches']:4d} (expected {m['expected']:6.1f})  "
@@ -92,6 +95,8 @@ def main(argv=None) -> int:
     parser.add_argument("--var-level", type=float, default=0.95)
     parser.add_argument("--benchmark", help="asset to use as benchmark")
     parser.add_argument("--max-weight", type=float, default=1.0, help="cap per asset for the optimizers")
+    parser.add_argument("--covariance", choices=["ledoit_wolf", "sample"], default="ledoit_wolf",
+                        help="covariance used by the optimizers (default ledoit_wolf, as in the dashboard)")
     parser.add_argument("--start", help="first date YYYY-MM-DD")
     parser.add_argument("--end", help="last date YYYY-MM-DD")
     parser.add_argument("--json", metavar="PATH", help="also write the full report as JSON")
@@ -113,7 +118,7 @@ def main(argv=None) -> int:
         else:
             prices = data.load_prices(args.csv, args.start, args.end)
         common = dict(rebalance=args.rebalance, rf=args.risk_free, level=args.var_level,
-                      benchmark=args.benchmark, max_weight=args.max_weight)
+                      benchmark=args.benchmark, max_weight=args.max_weight, estimator=args.covariance)
         report = analysis.analyze(prices, args.weights, **common)
         if args.optimize:
             key = args.optimize.replace("-", "_")
@@ -123,7 +128,8 @@ def main(argv=None) -> int:
         return 2
 
     p = report["period"]
-    print(f"Period {p['start']} to {p['end']} ({p['observations']} returns), "
+    print(f"Period {p['start']} to {p['end']} ({p['observations']} returns, "
+          f"{p['periods_per_year']:.1f} a year), "
           f"rebalance: {args.rebalance}, risk-free: {args.risk_free:.2%}")
     print("Weights: " + ", ".join(f"{a} {w:.1%}" for a, w in report["weights"].items()))
     print()
