@@ -92,7 +92,7 @@
     if (!st.pair || st.pair.some((a) => !assets.includes(a))) st.pair = assets.length > 1 ? [assets[0], assets[1]] : null;
     if (st.roll === "corr" && !st.pair) st.roll = "vol";
     $("roll-beta").disabled = !bench; $("roll-corr").disabled = !st.pair; for (const b of $("rolling-view").children) b.setAttribute("aria-pressed", String(b.dataset.roll === st.roll));
-    const br = bench ? cached("bench", bench + weightKey(), () => { const p = A.dataset.benchmarkPrices || full.prices.map((row) => row[assets.indexOf(bench)]); return p.slice(1).map((v, i) => v / p[i] - 1); }) : null;
+    const br = bench ? cached("bench", bench + weightKey(), () => { const p = A.dataset.benchmarkPrices || full.prices.map((row) => row[assets.indexOf(bench)]); return p.slice(1).map((v, i) => (p[i] > 0 && v > 0 ? v / p[i] - 1 : NaN)); }) : null;
     if (f.returns.length < k + 2) { chart.clear(T("Not enough days")); note("rolling-note", ""); return; }
     const cut = (arr, name) => { const pad = new Array(k - 1).fill(null).concat(arr); return pad.slice(Math.max(0, res.range[0] - 0), res.range[1]); };
     const dates = f.dates.slice(res.range[0], res.range[1]), mk = [weightKey(), k, st.rf, bench].join("|"), marks = [], P = T("Portfolio"); let y, text, hl = [];
@@ -115,7 +115,7 @@
   const windowName = (k) => T({ 63: "3 months", 126: "6 months", 252: "1 year" }[k]);
   function correlations(res) {
     const corr = res.report.correlation, a = res.report.assets, t = $("corr-table"); t.textContent = "";
-    t.append(el("thead", null, [el("tr", null, [el("th"), ...a.map((s) => el("th", { scope: "col", text: s }))])]), el("tbody", null, a.map((s, i) => el("tr", null, [el("th", { scope: "row", text: s }), ...a.map((q, j) => (j > i ? el("td", { style: "background:none" }) : j === i ? el("td", { class: "muted", text: "1" }) : el("td", null, [el("button", { type: "button", style: heat(corr[s][q], 1), text: num(corr[s][q]), title: s + " / " + q, onclick: () => { A.state.roll = "corr"; A.state.pair = [q, s]; rolling(A.last, "morph"); $("rolling-title").scrollIntoView({ block: "start", behavior: F.reducedMotion ? "auto" : "smooth" }); } })])))]))));
+    t.append(el("thead", null, [el("tr", null, [el("th", { scope: "col" }, [el("span", { class: "visually-hidden", text: T("Asset") })]), ...a.map((s) => el("th", { scope: "col", text: s }))])]), el("tbody", null, a.map((s, i) => el("tr", null, [el("th", { scope: "row", text: s }), ...a.map((q, j) => (j > i ? el("td", { style: "background:none" }) : j === i ? el("td", { class: "muted", text: "1" }) : el("td", null, [el("button", { type: "button", style: heat(corr[s][q], 1), text: num(corr[s][q]), title: s + " / " + q, onclick: () => { A.state.roll = "corr"; A.state.pair = [q, s]; rolling(A.last, "morph"); $("rolling-title").scrollIntoView({ block: "start", behavior: F.reducedMotion ? "auto" : "smooth" }); } })])))]))));
   }
 
   // -------------------------------------------------------------- optimize
@@ -160,7 +160,7 @@
   }
   function optimalTable(res) {
     const r = res.report, s = r._series, a = r.assets, rows = [["", T("Your mix"), s.target], ["equal_weight", T("Equal weight"), a.map(() => 1 / a.length)], ...[["min_variance", T("Min variance")], ["max_sharpe", T("Max Sharpe")], ["risk_parity", T("Risk parity")]].map(([k, name]) => [k, name, a.map((x) => r.optimal[k].weights[x])])];
-    table("optimal-table", [T("Mix"), T("Return"), T("Volatility"), T("Sharpe ratio"), ...a.map((x, j) => [key(A.assetColor(j)), x]), ""], rows.map(([k, name, w]) => { const st = E.portfolioStats(w, res.opt.mu, res.opt.cov, s.rfA); return el("tr", { class: k ? null : "highlight" }, [el("th", { scope: "row" }, [name + " ", k ? A.infoButton(k) : ""]), td(pct(st.return, 1)), td(pct(st.volatility, 1)), td(num(st.sharpe)), ...w.map((v) => td(pct(v, 1), v < 0.0005 ? "muted" : "")), el("td", null, [k ? el("button", { type: "button", class: "btn small", text: T("Load"), onclick: () => A.loadWeights(w, T("Loaded: {name}", { name }), k) }) : ""])]); }),
+    table("optimal-table", [T("Mix"), T("Return"), T("Volatility"), T("Sharpe ratio"), ...a.map((x, j) => [key(A.assetColor(j)), x]), el("span", { class: "visually-hidden", text: T("Load") })], rows.map(([k, name, w]) => { const st = E.portfolioStats(w, res.opt.mu, res.opt.cov, s.rfA); return el("tr", { class: k ? null : "highlight" }, [el("th", { scope: "row" }, [name + " ", k ? A.infoButton(k) : ""]), td(pct(st.return, 1)), td(pct(st.volatility, 1)), td(num(st.sharpe)), ...w.map((v) => td(pct(v, 1), v < 0.0005 ? "muted" : "")), el("td", null, [k ? el("button", { type: "button", class: "btn small", text: T("Load"), onclick: () => A.loadWeights(w, T("Loaded: {name}", { name }), k) }) : ""])]); }),
       T("Returns here are arithmetic averages, a little higher than the compound return at the top of the page."));
   }
   let viewList = [];

@@ -49,8 +49,34 @@
   function closePopover() { popover.hidden = true; if (openButton) openButton.setAttribute("aria-expanded", "false"); openButton = null; }
   document.addEventListener("click", (e) => {
     if (openButton && !popover.contains(e.target)) closePopover();
-    const menu = $("data-menu"); if (menu.open && (!menu.contains(e.target) || e.target.closest(".menu-item"))) menu.open = false;
+    for (const menu of document.querySelectorAll("details.menu")) if (menu.open && (!menu.contains(e.target) || e.target.closest(".menu-item"))) menu.open = false;
   });
+  /* The main chart takes the height that is left, so chart and timeline fit in the first screen. */
+  function fitStage() {
+    const host = $("chart-growth"), panel = $("display").getBoundingClientRect(), line = $("timeline").getBoundingClientRect();
+    if (innerWidth <= 900 || !panel.width) { host.style.height = ""; return; }
+    const others = line.bottom + scrollY - host.clientHeight + 14;
+    host.style.height = Math.round(Math.max(208, Math.min(460, innerHeight - others))) + "px";
+  }
+  function buildExamples() {
+    const box = $("examples-list"), ok = new Set(universe().map((a) => a.symbol)); box.textContent = "";
+    for (const ex of CFG.examples) {
+      if (!Object.keys(ex.weights).every((s) => ok.has(s))) continue;
+      box.append(el("button", { type: "button", class: "menu-item", onclick: () => loadExample(ex) }, [el("strong", { text: T(ex.name) }), el("small", { text: Object.keys(ex.weights).map((s) => F.num(ex.weights[s], ex.weights[s] % 1 ? 1 : 0) + "% " + s).join(", ") })]));
+    }
+  }
+  function loadExample(ex) {
+    state.weights = Object.assign({}, ex.weights); state.symbols = Object.keys(ex.weights); state.pair = null; markPreset(null);
+    buildWeights(); loadDataset("morph"); toast(T("Loaded: {name}", { name: T(ex.name) }));
+  }
+  /* What the chart can do: a line that leaves after a few seconds, and for good once the chart has been used. */
+  function gestureHint() {
+    const hint = $("gesture-hint"), host = $("chart-growth"); if (F.store.get("pa-hint")) return;
+    hint.textContent = matchMedia("(pointer: coarse)").matches ? T("Touch the chart to read it, pinch to zoom.") : T("Drag on the chart to measure between two dates. Ctrl and wheel to zoom."); hint.hidden = false;
+    const hide = () => { hint.hidden = true; }; setTimeout(hide, 9000); document.addEventListener("pointerdown", hide, { once: true });
+    const done = () => { F.store.set("pa-hint", "1"); hide(); host.removeEventListener("pointerdown", done); host.removeEventListener("wheel", wheel); }, wheel = (e) => { if (e.ctrlKey || e.metaKey) done(); };
+    host.addEventListener("pointerdown", done); host.addEventListener("wheel", wheel, { passive: true });
+  }
   function fillInfo(root) { for (const s of (root || document).querySelectorAll(".info-slot[data-info]")) { s.textContent = ""; s.append(infoButton(s.dataset.info)); } }
 
   function toast(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3200); }
@@ -115,7 +141,7 @@
     for (const k of ["base", "period", "start", "end", "rebalance", "rf", "level", "window", "cap", "tab", "estimator", "view"]) if (hs[k] !== undefined) state[k] = hs[k];
     const cmp = keep(hs.compare); state.compare = Object.keys(cmp).length ? cmp : null;
     document.body.className = "mode-live"; $("dev-banner").hidden = !m.simulated;
-    syncControls(); showTab(state.tab, true); renderStatus(); renderMarkets(); buildBenchmark(); buildWeights();
+    syncControls(); showTab(state.tab, true); renderStatus(); renderMarkets(); buildBenchmark(); buildWeights(); buildExamples();
     loadDataset("reveal");
     setInterval(checkUpdate, CFG.pollMinutes * 60000); setInterval(renderStatus, 60000);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - lastCheck > 60000) checkUpdate(); });
@@ -182,15 +208,20 @@
       const full = dataset.data, [i0, i1] = rangeOf(), n = full.assets.length;
       if (i1 - i0 < 2) throw new Error("Not enough dates in this period.");
       const data = { assets: full.assets, dates: full.dates.slice(i0, i1 + 1), prices: full.prices.slice(i0, i1 + 1) };
-      const bp = dataset.benchmarkPrices ? dataset.benchmarkPrices.slice(i0, i1 + 1) : null, weights = activeWeights(), cap = Math.max(state.cap, Math.ceil(100 / n) / 100);
-      const report = E.analyze(data, { weights, rebalance: state.rebalance, rf: state.rf, level: state.level, benchmark: state.benchmark || null, benchmarkPrices: bp, maxWeight: cap, estimator: state.estimator, light: !!live });
+      let bp = dataset.benchmarkPrices ? dataset.benchmarkPrices.slice(i0, i1 + 1) : null, bench = state.benchmark || null;
+      if (bp && !(bp[0] > 0)) bp = bench = null; // the period starts before the benchmark does
+      const weights = activeWeights(), cap = Math.max(state.cap, Math.ceil(100 / n) / 100);
+      const report = E.analyze(data, { weights, rebalance: state.rebalance, rf: state.rf, level: state.level, benchmark: bench, benchmarkPrices: bp, maxWeight: cap, estimator: state.estimator, light: !!live });
       const s = report._series, target = E.normalizeWeights(weights, full.assets);
       const sim = E.simulate(full, target, state.rebalance); // the whole history, for the timeline and the rolling charts
       last = { report, data, range: [i0, i1], cap, full: { returns: sim.returns, dates: sim.dates, P: E.periodsPerYear(full.dates) }, opt: { mu: s.moments.mu, cov: s.optCov }, shrinkage: report.expected.shrinkage,
-        benchmarkName: state.benchmark || null, benchmarkSummary: s.benchmarkReturns ? E.summary(s.benchmarkReturns, state.rf, state.level, s.P) : null, compare: null };
+        benchmarkName: bench, benchmarkSummary: s.benchmarkReturns ? E.summary(s.benchmarkReturns, state.rf, state.level, s.P) : null, compare: null };
       if (state.compare) last.compare = comparePinned(data, i0, i1);
       showError(null); render(how, live);
-      if (!live) { settled = { period: state.period, start: state.start, end: state.end }; writeHash(); document.body.classList.add("ready"); }
+      if (!live) {
+        settled = { period: state.period, start: state.start, end: state.end }; writeHash();
+        if (!document.body.classList.contains("ready")) { document.body.classList.add("ready"); fitStage(); setTimeout(gestureHint, 1600); }
+      }
     } catch (err) { console.error(err); showError(err); }
   }
   /* Frontier and random portfolios are only needed on the Optimize tab. */
@@ -228,10 +259,13 @@
   }
   function showTab(tab, quiet) {
     state.tab = TABS.includes(tab) ? tab : "overview";
-    for (const t of TABS) { const on = t === state.tab, b = $("tabbtn-" + t); $("tab-" + t).hidden = !on; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; if (on && !quiet) b.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+    for (const t of TABS) { const on = t === state.tab, b = $("tabbtn-" + t); $("tab-" + t).hidden = !on; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; if (on) { const box = $("tabs"); box.scrollLeft = b.offsetLeft - (box.clientWidth - b.offsetWidth) / 2; } }
     if (!quiet) writeHash();
     if (rendered[state.tab] !== renderVersion) openTab(state.tab);
   }
+
+  /* A click on a tab puts the tabs at the top of the window, so its first chart is on screen. */
+  function tabsToTop() { scrollTo({ top: Math.round($("kpis").getBoundingClientRect().bottom + scrollY), behavior: F.reducedMotion ? "auto" : "smooth" }); }
 
   const isPriceIndex = (s) => { const a = L.asset(s); return !!a && a.type === "index"; };
   function renderSentence() {
@@ -251,7 +285,8 @@
     h.textContent = ""; h.append(...parts);
     // the small print next to the period
     const notes = [T("{n} daily returns", { n: F.count(r.period.observations) })];
-    const fd = dataset.firstDates; if (fd) { const late = state.symbols.concat(state.benchmark || []).reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); if (late && fd[late] > "2000-12-31") notes.push(T("history starts with {asset} in {month}", { asset: late, month: F.month(fd[late]) })); }
+    const fd = dataset.firstDates; if (fd) { const late = state.symbols.reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); if (late && fd[late] > "2000-12-31") notes.push(T("history starts with {asset} in {month}", { asset: late, month: F.month(fd[late]) })); }
+    if (state.benchmark && !last.benchmarkName && fd) notes.push(T("no comparison: {bench} starts in {month}", { bench: state.benchmark, month: F.month(fd[state.benchmark]) }));
     if (last.benchmarkName && isPriceIndex(last.benchmarkName)) notes.push(T("{bench} leaves out dividends", { bench: last.benchmarkName }));
     $("period-note").textContent = notes.join(", ");
   }
@@ -494,7 +529,7 @@
   }
   function setLang(code) {
     F.store.set("pa-lang", code);
-    I.set(code).then(() => { translated(); renderStatus(); renderMarkets(); buildBenchmark(); if (state.symbols.length) buildWeights(); if (last) render("none"); else applyLoading(); writeHash(); });
+    I.set(code).then(() => { translated(); renderStatus(); renderMarkets(); buildBenchmark(); buildExamples(); if (state.symbols.length) buildWeights(); if (last) { render("none"); fitStage(); } else applyLoading(); writeHash(); });
   }
   function applyLoading() { $("hero-sentence").textContent = T("Loading prices…"); }
   function syncControls() {
@@ -510,6 +545,9 @@
     const on = (id, fn, evt = "change") => $(id).addEventListener(evt, () => fn($(id).value, $(id)));
     for (const b of $("langs").children) b.addEventListener("click", () => setLang(b.dataset.lang));
     $("repo-link").href = CFG.repoUrl;
+    addEventListener("resize", F.debounce(fitStage, 80));
+    $("to-mix").addEventListener("click", () => scrollTo({ top: 0, behavior: F.reducedMotion ? "auto" : "smooth" }));
+    new IntersectionObserver((list) => { $("to-mix").hidden = list[list.length - 1].isIntersecting; }).observe($("stage")); // the last entry is the current one
     $("theme-toggle").addEventListener("click", () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; applyTheme(t); F.store.set("pa-theme", t); Kit.refreshAll(); if (last) S.render(state.tab, last, "none"); });
     on("base-currency", (v) => { state.base = v === "local" ? null : v; loadDataset("morph"); });
     on("benchmark", (v) => { state.benchmark = v; if (state.mode === "live") loadDataset("morph"); else compute("morph"); });
@@ -528,7 +566,7 @@
     for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => { if (!last) return; const k = b.dataset.preset, n = state.symbols.length; const w = k === "equal_weight" ? Object.fromEntries(state.symbols.map((s) => [s, 1 / n])) : last.report.optimal[k].weights; markPreset(k); setWeights(w, T("Loaded: {name}", { name: b.textContent })); });
     $("pin-portfolio").addEventListener("click", () => { state.compare = Object.fromEntries(state.symbols.map((s) => [s, state.weights[s]])); toast(T("Pinned. Change the weights and both mixes stay on the chart.")); loadDataset("morph"); });
     $("unpin-portfolio").addEventListener("click", () => { state.compare = null; loadDataset("morph"); });
-    for (const b of document.querySelectorAll("#tabs [role=tab]")) { b.addEventListener("click", () => showTab(b.dataset.tab)); b.addEventListener("keydown", (e) => { const i = TABS.indexOf(b.dataset.tab), k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key]; if (k === undefined) return; e.preventDefault(); const t = TABS[(k + TABS.length) % TABS.length]; showTab(t); $("tabbtn-" + t).focus(); }); }
+    for (const b of document.querySelectorAll("#tabs [role=tab]")) { b.addEventListener("click", () => { showTab(b.dataset.tab); tabsToTop(); }); b.addEventListener("keydown", (e) => { const i = TABS.indexOf(b.dataset.tab), k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key]; if (k === undefined) return; e.preventDefault(); const t = TABS[(k + TABS.length) % TABS.length]; showTab(t); $("tabbtn-" + t).focus(); }); }
     $("share").addEventListener("click", () => { writeHash(); const url = location.href + "&l=" + I.lang(); if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast(T("Link copied. It opens this mix, with these dates and settings.")), () => toast(url)); else toast(url); });
     $("table-close").addEventListener("click", () => $("table-dialog").close()); $("table-dialog").addEventListener("click", (e) => { if (e.target === $("table-dialog")) $("table-dialog").close(); });
     $("file-input").addEventListener("change", (e) => { const file = e.target.files[0]; if (!file) return; file.text().then((text) => { useFileData(E.parseCSV(text), file.name, "file"); $("notice").hidden = true; $("dev-banner").hidden = true; toast(T("Loaded: {name}", { name: file.name })); }).catch(showError); e.target.value = ""; });

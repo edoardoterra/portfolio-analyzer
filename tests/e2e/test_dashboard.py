@@ -110,6 +110,67 @@ def test_every_tab_renders(page, server):
     assert page.locator("#kpis .kpi").count() == 8
 
 
+@pytest.mark.parametrize("width,height", [(915, 666), (1366, 768), (1920, 1080)])
+def test_the_first_screen_holds_the_chart_and_the_timeline(new_page, server, width, height):
+    page = new_page(width=width, height=height)
+    open_dashboard(page, server, MIX)
+    page.wait_for_timeout(300)
+    bottom = page.evaluate("document.querySelector('#timeline').getBoundingClientRect().bottom")
+    assert bottom <= height
+    assert page.evaluate("document.querySelector('#chart-growth').clientHeight") >= 208
+
+
+@pytest.mark.parametrize("width,height", [(915, 666), (1366, 768), (390, 844)])
+def test_a_click_on_a_tab_shows_its_chart(new_page, server, width, height):
+    page = new_page(width=width, height=height)
+    open_dashboard(page, server, MIX)
+    for tab in ["optimize", "backtest", "stress", "factors", "projection"]:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_timeout(1300)
+        visible = page.evaluate("""tab => {
+          const r = document.querySelector("#tab-" + tab + " .plot").getBoundingClientRect();
+          return (Math.min(innerHeight, r.bottom) - Math.max(0, r.top)) / r.height;
+        }""", tab)
+        assert visible > 0.75, (tab, visible)
+    page.click("#to-mix")
+    page.wait_for_function("scrollY === 0")
+    assert page.is_hidden("#to-mix")
+
+
+def test_examples(page, server):
+    open_dashboard(page, server, MIX)
+    page.click("#examples summary")
+    count = page.locator("#examples-list button").count()
+    assert count >= 5
+    page.click("#examples-list button >> nth=2")
+    page.wait_for_function("document.querySelectorAll('.asset').length === 4 && location.hash.includes('SHY:25')")
+    assert page.locator("#examples[open]").count() == 0
+
+
+def test_a_young_benchmark_does_not_hide_older_history(page, server):
+    manifest = json.loads((DOCS / "dev-data" / "manifest.json").read_text(encoding="utf-8"))
+    path = DOCS / "dev-data" / next(a["file"] for a in manifest["assets"] if a["symbol"] == "ACWI")
+    original = path.read_text(encoding="utf-8")
+    history = json.loads(original)
+    k = next(i for i, d in enumerate(history["dates"]) if d >= "2012-01-01")
+    path.write_text(json.dumps({**history, **{f: history[f][k:] for f in ("dates", "close", "adjclose")}}), encoding="utf-8")
+    try:
+        open_dashboard(page, server, MIX)
+        assert page.locator("#kpis .kpi-label").last.inner_text().startswith("Alpha")
+        page.locator(".tl-event").nth(1).click()  # 2008, before the benchmark
+        page.wait_for_timeout(700)
+        assert page.input_value("#start").startswith("2007-10")
+        assert "no comparison: ACWI starts in Jan 2012" in page.inner_text("#period-note")
+        for tab in ["risk", "optimize", "stress", "details"]:
+            page.click(f"#tabbtn-{tab}")
+            page.wait_for_timeout(500)
+        page.click('[data-period="5Y"]')
+        page.wait_for_timeout(700)
+        assert "no comparison" not in page.inner_text("#period-note")
+    finally:
+        path.write_text(original, encoding="utf-8")
+
+
 @pytest.mark.parametrize("tab", ["optimize", "backtest", "stress", "factors"])
 def test_charts_show_that_they_are_being_computed(page, server, tab):
     open_dashboard(page, server, MIX)

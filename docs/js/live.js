@@ -62,7 +62,9 @@
 
   /* Everything the analysis needs for a selection of symbols:
      prices in the base currency (null = keep local currencies), aligned on the
-     dates where every asset (and the benchmark) has a price. */
+     dates where every asset has a price. The benchmark has to match those dates
+     from its first price on; the days before it stay, with no benchmark, so a
+     young benchmark does not hide the older crises of the portfolio. */
   function buildDataset(symbols, opts) {
     opts = opts || {};
     var base = opts.base || null, bench = opts.benchmark || null;
@@ -86,10 +88,18 @@
       all.forEach(function (s) {
         converted[s] = E.convertToBase({ dates: hist[s].dates, values: hist[s].adjclose }, currencyOf(s), base, usdPer);
       });
-      var aligned = E.align(converted, all);
-      var bi = bench ? all.indexOf(bench) : -1, inPortfolio = bench && symbols.indexOf(bench) !== -1;
+      var own = all.filter(function (s) { return s !== bench || symbols.indexOf(s) !== -1; });
+      var aligned = E.align(converted, own), benchOf = null;
+      if (own.length < all.length) {
+        var bs = converted[bench], lookup = {}, first = null;
+        bs.dates.forEach(function (d, i) { if (bs.values[i] > 0) { lookup[d] = bs.values[i]; if (first === null) first = d; } });
+        var keep = aligned.dates.map(function (d) { return first === null || d < first || lookup[d] > 0; });
+        aligned.dates = aligned.dates.filter(function (_, i) { return keep[i]; });
+        aligned.prices = aligned.prices.filter(function (_, i) { return keep[i]; });
+        benchOf = aligned.dates.map(function (d) { return lookup[d] > 0 ? lookup[d] : null; });
+      }
       var extraPrices = {};
-      all.forEach(function (s, j) {
+      own.forEach(function (s, j) {
         if (j >= symbols.length) extraPrices[s] = aligned.prices.map(function (row) { return row[j]; });
       });
       var data = {
@@ -100,7 +110,7 @@
       return {
         data: data,
         benchmark: bench,
-        benchmarkPrices: bi >= 0 && !inPortfolio ? aligned.prices.map(function (row) { return row[bi]; }) : null,
+        benchmarkPrices: benchOf, // null before its first price; null as a whole if it is in the portfolio
         currencies: all.reduce(function (o, s) { o[s] = currencyOf(s); return o; }, {}),
         base: base,
         extraPrices: extraPrices,

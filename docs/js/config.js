@@ -7,5 +7,14 @@ window.PA_CONFIG = {
   dataUrl: "https://raw.githubusercontent.com/edoardoterra/portfolio-analyzer/data/",
   repoUrl: "https://github.com/edoardoterra/portfolio-analyzer",
   pollMinutes: 5,
-  maxAssets: 12
+  maxAssets: 12,
+  /* Well-known mixes to start from. */
+  examples: [
+    { name: "Classic 60/40", weights: { SPY: 60, IEF: 40 } },
+    { name: "60/40 with some Bitcoin", weights: { SPY: 57, IEF: 38, "BTC-USD": 5 } },
+    { name: "Permanent portfolio", weights: { SPY: 25, TLT: 25, GLD: 25, SHY: 25 } },
+    { name: "All-weather mix", weights: { SPY: 30, TLT: 40, IEF: 15, GLD: 7.5, DBC: 7.5 } },
+    { name: "World shares and gold", weights: { ACWI: 80, GLD: 20 } },
+    { name: "Large Italian companies", weights: { "ENEL.MI": 20, "ENI.MI": 20, "ISP.MI": 20, "G.MI": 20, "RACE.MI": 20 } }
+  ]
 };

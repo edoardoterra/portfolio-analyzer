@@ -19,6 +19,7 @@
 </head>
 <body>
   <svg width="0" height="0" class="sprite" aria-hidden="true"><defs>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5m-6 6l6-6 6 6"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-table" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M4 14.5h16M10 10v9"/></symbol>
@@ -41,9 +42,9 @@
       <div class="topright">
         <span class="status" id="data-status" role="status"></span>
         <div class="langs" id="langs" role="group" data-t-aria-label="Language" aria-label="Language">
-          <button type="button" data-lang="en" aria-label="English" title="English">EN</button>
-          <button type="button" data-lang="it" aria-label="Italiano" title="Italiano">IT</button>
-          <button type="button" data-lang="fr" aria-label="Français" title="Français">FR</button>
+          <button type="button" data-lang="en" aria-label="EN, English" title="English">EN</button>
+          <button type="button" data-lang="it" aria-label="IT, Italiano" title="Italiano">IT</button>
+          <button type="button" data-lang="fr" aria-label="FR, Français" title="Français">FR</button>
         </div>
         <button type="button" class="iconbtn" id="theme-toggle" data-t-aria-label="Switch between light and dark" data-t-title="Switch between light and dark"><svg class="icon" aria-hidden="true"><use href="#i-theme"/></svg></button>
         <a class="iconbtn" id="repo-link" href="https://github.com/edoardoterra/portfolio-analyzer" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg></a>
@@ -55,7 +56,7 @@
 
     <div class="stage-grid">
       <aside class="rail" data-t-aria-label="Your portfolio" aria-label="Your portfolio">
-        <div class="rail-head"><h2 data-t>Your portfolio</h2><span class="count" id="asset-count"></span><span class="info-slot" data-info="weights"></span></div>
+        <div class="rail-head"><h2 data-t>Your portfolio</h2><details class="menu down live-only" id="examples"><summary class="btn small" data-t>Examples</summary><div class="menu-body" id="examples-list"></div></details><span class="count" id="asset-count"></span><span class="info-slot" data-info="weights"></span></div>
         <div class="mixbar" id="mixbar" aria-hidden="true"></div>
         <div id="weights" class="weights"></div>
         <p class="weights-total" id="weights-total" aria-live="polite" hidden></p>
@@ -111,7 +112,7 @@
               <button type="button" data-view="relative" id="view-relative" data-t>Against the benchmark</button>
             </div>
             <div class="chart-tools">
-              <label class="toggle" id="log-toggle"><input type="checkbox" id="log-scale"> <span data-t>Log scale</span></label>
+              <label class="toggle" id="log-toggle"><input type="checkbox" id="log-scale"> <span class="long" data-t>Log scale</span><span class="short" aria-hidden="true">Log</span></label>
               <button type="button" class="btn small" id="play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span data-t>Play</span></button>
               <span class="info-slot" data-info="growth"></span>
               <span class="tools" data-chart="chart-growth"></span>
@@ -120,6 +121,7 @@
           <output class="play-hud" id="play-hud" hidden></output>
           <div class="legend" id="legend-growth"></div>
           <div class="chart" id="chart-growth"></div>
+          <p class="gesture-hint" id="gesture-hint" hidden></p>
         </article>
 
         <div class="period">
@@ -131,9 +133,9 @@
             <label class="date-field"><span data-t>to</span> <input type="date" id="end"></label>
             <button type="button" class="iconbtn" id="period-back" disabled data-t-title="Previous period" data-t-aria-label="Previous period"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
             <span class="info-slot" data-info="zoom"></span>
-            <span class="period-note" id="period-note"></span>
           </div>
           <div id="timeline"></div>
+          <p class="period-note" id="period-note"></p>
         </div>
       </section>
     </div>
@@ -366,6 +368,7 @@
     <p><span data-t>Personal project.</span> <span data-t>The views, code and opinions are my own and do not represent those of my current or past employers.</span> <a href="https://github.com/edoardoterra/portfolio-analyzer" target="_blank" rel="noopener" data-t>Code on GitHub</a>, <span data-t>MIT License.</span></p>
   </footer>
 
+  <button type="button" class="btn to-mix" id="to-mix" hidden><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg><span data-t>Change the mix</span></button>
   <div class="popover" id="popover" role="dialog" aria-modal="false" hidden></div>
   <dialog class="sheet" id="table-dialog"><header><h3 id="table-title"></h3><button type="button" class="btn small" id="table-csv" data-t>Download CSV</button><button type="button" class="iconbtn" id="table-close" data-t-aria-label="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header><div class="table-scroll"><table class="data" id="table-body"></table></div></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

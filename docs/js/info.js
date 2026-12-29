@@ -160,7 +160,7 @@ window.PA_INFO = {
   period: {
     group: "Settings", title: "Analysis period",
     what: "The dates used for every number and chart on the page. Choose a length, type two dates, drag the timeline or zoom on a chart: it is always the same period.",
-    formula: "Only dates where every asset (and the benchmark) has a price are kept.",
+    formula: "Only dates where every asset (and the benchmark) has a price are kept. If the period starts before the benchmark does, the comparison is left out.",
     read: "Results depend strongly on the period: a portfolio can look safe in a calm decade and fragile in a crisis. Try different windows."
   },
   weights: {

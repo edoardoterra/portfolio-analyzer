@@ -77,9 +77,10 @@ def node(script: str):
 def data_texts() -> set[str]:
     """Texts that live in the models and in the list of assets."""
     data = node("""
-      const M = require('./models.js'); global.window = {}; require('./info.js');
+      const M = require('./models.js'); global.window = {}; require('./info.js'); require('./config.js');
       console.log(JSON.stringify([...M.SCENARIOS.flatMap((s) => [s.name, s.short, s.about]), ...Object.values(M.STRATEGY_NAMES),
-        ...Object.values(M.MODEL_NAMES), ...Object.values(window.PA_INFO).map((i) => i.group)]));""")
+        ...Object.values(M.MODEL_NAMES), ...Object.values(window.PA_INFO).map((i) => i.group),
+        ...window.PA_CONFIG.examples.map((e) => e.name)]));""")
     universe = json.loads((ROOT / "portfolio_analyzer" / "data" / "universe.json").read_text(encoding="utf-8"))
     return set(data) | {a["category"] for a in universe["assets"]} | {"Requested"}
 

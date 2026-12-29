@@ -2,6 +2,19 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-29
+
+### Dashboard
+- The first screen fits the window: the mix, the chart and the timeline are visible together on a laptop or beside a side panel.
+- A click on a tab brings its first chart on screen. Before, most of it stayed below the edge of the window.
+- A young benchmark no longer hides the older history of the portfolio: the default mix now starts in 2004 instead of 2008, with the 2008 crisis on the timeline. Before the benchmark's first price the comparison is left out, and the page says so.
+- Example portfolios to start from: 60/40, permanent, all-weather and others.
+- A short hint on what the main chart can do, and a button to go back to the mix.
+- Text on colored cells always has a contrast of at least 4.5 to 1; clearer names for screen readers.
+
+### Engineering
+- GitHub Actions on their current versions.
+
 ## [2.0.0] - 2026-12-29
 
 ### Changed: numbers
@@ -19,7 +32,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 - Positions imported from a broker's CSV.
 
 ### Changed: dashboard
-- New design: one screen with the mix, its history and a timeline of 26 years with the market crises on it.
+- New design: one screen with the mix, its history and a timeline with the market crises on it.
 - The period on the timeline is the period of every number. Charts can be measured, zoomed, panned, played and read with the keyboard; tables and metrics follow while you move.
 - New chart engine on canvas, written for this project. Chart.js, its zoom plugin and Hammer.js are gone: the dashboard has no JavaScript dependencies.
 - Every chart has its table, CSV, image and full screen.

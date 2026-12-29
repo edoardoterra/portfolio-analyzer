@@ -29,6 +29,7 @@ The period on the timeline is the period of every number on the page. Whatever c
 | Watch history unfold | **Play** |
 | Try another mix | Drag a slider: everything is computed again at every step |
 | Load an optimized mix | Click a point on the efficient frontier, or slide along it |
+| Start from a known portfolio | **Examples**: 60/40, permanent, all-weather and others |
 | Compare two mixes | **Pin to compare**, then change the weights |
 | Use the keyboard | Arrows to read, <kbd>+</kbd> <kbd>−</kbd> to zoom, <kbd>0</kbd> to reset |
 
