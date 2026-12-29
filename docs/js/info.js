@@ -148,7 +148,7 @@ window.PA_INFO = {
     group: "Diversification", title: "Risk contribution",
     what: "How much of the portfolio's volatility each asset is responsible for.",
     formula: "RC_i = w_i × (Σw)_i / σ_p,   Σ RC_i = σ_p;   share_i = RC_i / σ_p",
-    read: "Weights and risk are different things: a 25% weight in a volatile asset can carry more than half of the risk. Bars far above the weight show where the risk is concentrated."
+    read: "Weights and risk are different things: a 25% weight in a volatile asset can carry more than half of the risk. Bars far above the weight show where the risk is concentrated. Drag the handles to change the weights and watch the risk move."
   },
   correlation_matrix: {
     group: "Diversification", title: "Correlation matrix",
@@ -167,7 +167,7 @@ window.PA_INFO = {
     group: "Settings", title: "Target weights",
     what: "The share of the portfolio held in each asset after each rebalancing.",
     formula: "w_i ≥ 0, normalized so that Σ w_i = 100%",
-    read: "Move a slider and every chart follows. If the weights do not add up to 100% they are scaled in proportion. The portfolio is long-only: no short positions, no borrowing."
+    read: "Move a slider and every chart follows: the other weights give way in proportion, so the total stays at 100%. A number you type changes only that weight, and the analysis scales the total to 100%. Undo goes back one change at a time. The portfolio is long-only: no short positions, no borrowing."
   },
   rebalance: {
     group: "Settings", title: "Rebalancing",
@@ -268,9 +268,9 @@ window.PA_INFO = {
   },
   // --------------------------------------------------------------- charts
   growth: {
-    group: "Charts", title: "Value of 1 invested",
-    what: "The value over time of 1 unit invested at the start, for the portfolio and for each asset.",
-    formula: "W_t = Π_(s ≤ t) (1 + r_s)",
+    group: "Charts", title: "Value of the money invested",
+    what: "The value over time of the amount invested at the start, for the portfolio and for each asset. Click the amount in the headline to change it.",
+    formula: "W_t = amount × Π_(s ≤ t) (1 + r_s)",
     read: "Use the log scale to compare growth rates: equal slopes mean equal percentage growth. Click a name to hide its line. 'Play' replays the period day by day."
   },
   drawdown: {
@@ -301,7 +301,7 @@ window.PA_INFO = {
     group: "Charts", title: "Efficient frontier",
     what: "Each point is a portfolio, placed by its annualized volatility (x) and expected return (y), both from historical data. The line is the efficient frontier: the highest return for each level of risk. The dashed line is the capital market line from the risk-free rate through the maximum-Sharpe portfolio.",
     formula: "Frontier: max w'μ − (λ/2) w'Σw for λ from 0.01 to 10⁵. Gray dots: random long-only portfolios (Dirichlet).",
-    read: "Portfolios below the line are inefficient: another mix had more return for the same risk. Click a point to load its weights, or move along the line with the slider: the chart below shows what each point holds."
+    read: "Portfolios below the line are inefficient: another mix had more return for the same risk. Click a point to load its weights, or drag the ring along the line: the chart below shows what each point holds."
   },
   distribution: {
     group: "Charts", title: "Return distribution",
@@ -312,8 +312,8 @@ window.PA_INFO = {
   monte_carlo: {
     group: "Charts", title: "Monte Carlo projection",
     what: "1,500 possible futures of the portfolio, built by drawing blocks of past days at random (bootstrap).",
-    formula: "W_T = Π (1 + r*_t), r*_t drawn from the history in 20-day blocks. With another expected return g, every daily growth factor is multiplied by [(1 + g) / (1 + CAGR)]^(1/P): same ups, downs and tails, different trend.",
-    read: "Half of the futures end in the dark band, nine out of ten in the light one. Point anywhere to read the chance of being above that value on that day. The result depends above all on the expected return, which nobody knows: a good past decade makes an optimistic projection, so try lower ones."
+    formula: "W_t = W_(t−1) (1 + r*_t) + monthly deposit, r*_t drawn from the history in 20-day blocks. With another expected return g, every daily growth factor is multiplied by [(1 + g) / (1 + CAGR)]^(1/P): same ups, downs and tails, different trend.",
+    read: "Half of the futures end in the dark band, nine out of ten in the light one. Drag the goal to read how likely it is, or point anywhere for the chance of being above that value on that day. The result depends above all on the expected return, which nobody knows: a good past decade makes an optimistic projection, so try lower ones."
   },
   monthly: {
     group: "Charts", title: "Monthly returns",
@@ -369,7 +369,7 @@ window.PA_INFO = {
     group: "Models", title: "Historical stress tests",
     what: "How the portfolio, held without rebalancing, would have done in eleven market episodes since 2000, from the S&P 500's peak to its trough (or the start and end of the shock).",
     formula: "Return = Σ w_i (P_i,end / P_i,start − 1), with each asset's own prices in the chosen currency. Assets without prices are left out and the others scaled up (marked *).",
-    read: "A stress test asks 'what if it happened again'. Look for scenarios where the portfolio falls as much as the stock market: that is where diversification did not work. Note that bonds fell with stocks in 2022."
+    read: "A stress test asks 'what if it happened again'. Look for scenarios where the portfolio falls as much as the stock market: that is where diversification did not work. Note that bonds fell with stocks in 2022. 'Relive it' replays a crisis day by day."
   },
   factors: {
     group: "Models", title: "Fama-French factor regression",

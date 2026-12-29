@@ -20,23 +20,32 @@
   const packs = { en: { ui: { "by|amount": "by" }, info: null } }; // after "|": which meaning, for the translators
   let lang = "en";
 
+  /* Italian articles before a date or a percentage: "il 8 dic" is "l'8 dic", "dal 11,5%" is "dall'11,5%", "del 0,5%" is "dello 0,5%". */
+  const VOWEL = { il: "l'", al: "all'", dal: "dall'", del: "dell'", nel: "nell'", sul: "sull'" }, ZERO = { il: "lo ", al: "allo ", dal: "dallo ", del: "dello ", nel: "nello ", sul: "sullo " };
+  const elide = (s) => s.replace(/\b(il|al|dal|del|nel|sul) (?=(?:(?:8|11) (?:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)\b|(1|8\d?|11|(0))(?:,\d+)?%))/gi, (m, a, _, zero) => { const e = (zero ? ZERO : VOWEL)[a.toLowerCase()]; return a[0] < "a" ? e[0].toUpperCase() + e.slice(1) : e; });
   function T(text, params) {
     const s = packs[lang].ui[text] || text;
-    return params ? s.replace(/\{(\w+)\}/g, (m, k) => (params[k] === undefined ? m : params[k])) : s;
+    if (!params) return s;
+    const out = s.replace(/\{(\w+)\}/g, (m, k) => (params[k] === undefined ? m : params[k]));
+    return lang === "it" ? elide(out) : out;
   }
   /* The same, with DOM nodes as parameters: returns a list of strings and nodes. */
   function rich(text, nodes) {
-    return (packs[lang].ui[text] || text).split(/(\{\w+\})/).filter(Boolean).map((part) => {
+    const parts = (packs[lang].ui[text] || text).split(/(\{\w+\})/).filter(Boolean).map((part) => {
       const m = part.match(/^\{(\w+)\}$/);
       return m && nodes[m[1]] !== undefined ? nodes[m[1]] : part;
     });
+    if (lang === "it") for (let i = 1; i < parts.length; i++) if (typeof parts[i - 1] === "string") { // the article and the date are two pieces
+      const next = typeof parts[i] === "object" ? parts[i].textContent : String(parts[i]), both = elide(parts[i - 1] + next); parts[i - 1] = both.slice(0, both.length - next.length);
+    }
+    return parts;
   }
   function load(code) {
     if (packs[code]) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const s = document.createElement("script");
       s.src = "js/lang/" + code + ".js" + (STAMP ? "?" + STAMP : "");
-      s.onload = () => { packs[code] = window.PA_LANG[code]; resolve(); };
+      s.onload = () => { const p = packs[code] = window.PA_LANG[code]; if (code === "fr") for (const k of Object.keys(p.ui)) p.ui[k] = p.ui[k].replace(/ ([:;?!%»])/g, "\u00a0$1"); resolve(); }; // French: no line break before : ; ? !
       s.onerror = () => reject(new Error("Could not load " + s.src));
       document.head.append(s);
     });

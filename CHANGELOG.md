@@ -2,6 +2,29 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-29
+
+### Easier to understand
+- Every chart starts with a sentence that says what it shows, in plain words and with the numbers on screen. The technical note comes after it.
+- **How to read it**: a guided reading on every chart. It points at the real marks, one step at a time, with the numbers of the portfolio you are looking at.
+- Money instead of an index: the headline, the main chart and the backtest say what an amount would have become. The amount is a click away, in the headline.
+- A click on any of the eight numbers explains what it means for your portfolio, before the definition and the formula.
+
+### More interactive
+- Before and now: a change of the mix shows its effect on value, return, volatility and worst fall, with the old portfolio as a dotted line. **Undo** goes back one change at a time.
+- Moving a slider keeps the total at 100%: the other weights give way in proportion.
+- Handles to drag: the weights in the risk chart, the ring along the efficient frontier, the goal in the projection.
+- Projection with monthly deposits and a goal: how likely it is, and when half of the futures reach it.
+- **Relive it** plays a crisis day by day; two buttons move to the previous and the next one.
+- Pointing at an asset in the list lights up its line on every chart.
+
+### Fixed
+- The chart of the weights along the efficient frontier was hidden by a style rule since 2.1.0.
+- The projection now ends on the last day of the horizon instead of a few days before.
+
+### Package
+- `simulation.bootstrap_paths` has `monthly_contribution`, and `simulation.fan` has `invested`, equal in the browser engine.
+
 ## [2.1.0] - 2026-12-29
 
 ### Dashboard

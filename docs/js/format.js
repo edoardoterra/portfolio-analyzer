@@ -47,6 +47,17 @@
     const a = Math.abs(v), d = a >= 1000 || a === 0 ? 0 : a >= 1 ? 2 : 4;
     return sign(v.toLocaleString(I.locale(), { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: "always" })) + (cur ? " " + cur : "");
   }
+  /* Money in the chosen currency, with its symbol: whole units above 100. */
+  function cash(v, cur) {
+    if (bad(v)) return "–";
+    const a = Math.abs(v), o = { useGrouping: "always" }; o.minimumFractionDigits = o.maximumFractionDigits = a >= 99.995 || a === 0 ? 0 : 2;
+    return sign(v.toLocaleString(I.locale(), cur ? Object.assign(o, { style: "currency", currency: cur, currencyDisplay: "narrowSymbol" }) : o));
+  }
+  /* The same for an axis: short above a million, cents only when the ticks need them. */
+  function cashTick(v, step, cur) {
+    const big = Math.abs(v) >= 1e6, d = big ? 1 : digits(step), o = { useGrouping: "always", maximumFractionDigits: d, minimumFractionDigits: big ? 0 : d }; if (big) o.notation = "compact";
+    return sign(v.toLocaleString(I.locale(), cur ? Object.assign(o, { style: "currency", currency: cur, currencyDisplay: "narrowSymbol" }) : o));
+  }
   function compact(v) {
     const a = Math.abs(v);
     const short = (x, big) => fixed(x, big || Math.abs(x - Math.round(x)) < 0.05 ? 0 : 1);
@@ -95,6 +106,6 @@
   function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; }
   const reducedMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
-  window.PAF = { MINUS, $, el, icon, pct, num, pctTick, numTick, signed, signedNum, money, compact, count, date, month, daysBetween, span,
+  window.PAF = { MINUS, $, el, icon, pct, num, pctTick, numTick, signed, signedNum, money, cash, cashTick, compact, count, date, month, daysBetween, span,
     cssVar, rgb, alpha, mix, inkOn, store, download, debounce, reducedMotion };
 })();

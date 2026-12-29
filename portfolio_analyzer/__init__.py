@@ -13,4 +13,4 @@ __all__ = [
     "min_variance", "max_sharpe", "risk_parity", "efficient_frontier", "random_portfolios",
     "bootstrap_paths", "fan",
 ]
-__version__ = "2.1.0"
+__version__ = "2.2.0"

@@ -661,27 +661,32 @@
   }
 
   /* Monte Carlo: resample historical returns (iid or in blocks) and return
-     percentile bands of wealth every `stride` steps, plus every simulated value
+     percentile bands of wealth every `stride` steps and on the last day, plus every simulated value
      sorted by step (used to read probabilities off the chart). With
      opts.expectedReturn the history is rescaled to compound at that rate
-     (simulation.bootstrap_paths). */
+     (simulation.bootstrap_paths). opts.monthly is money added at the end of every
+     month, as a fraction of the starting amount. */
   function monteCarlo(r, opts) {
     var P = opts.P || DEFAULT_P;
     if (opts.expectedReturn !== undefined && opts.expectedReturn !== null) r = rescaleGrowth(r, opts.expectedReturn, P);
     var years = opts.years || 5, nPaths = opts.paths || 1000, block = Math.max(1, opts.block || 1);
     var stride = opts.stride || 5, rnd = mulberry32(opts.seed || 7);
-    var steps = Math.round(years * P), nOut = Math.floor(steps / stride) + 1;
+    var steps = Math.round(years * P), nOut = Math.ceil(steps / stride) + 1;
     var samples = [];
     for (var k = 0; k < nOut; k++) samples.push(new Float64Array(nPaths));
     var terminal = new Float64Array(nPaths), keep = Math.min(opts.keepPaths || 0, nPaths), paths = [];
     for (var kp = 0; kp < keep; kp++) paths.push(new Array(nOut));
+    var add = opts.monthly || 0, deposit = new Float64Array(steps + 1), invested = [1], paid = 1;
+    if (add) for (var m = 1, months = Math.round(steps * 12 / P); m <= months; m++) deposit[Math.min(steps, Math.max(1, Math.floor(m * P / 12 + 0.5)))] += add;
+    for (var d = 1; d <= steps; d++) { paid += deposit[d]; if (d % stride === 0 || d === steps) invested.push(paid); }
     for (var p = 0; p < nPaths; p++) {
       var w = 1, pos = 0, left = 0;
       samples[0][p] = 1;
       for (var s = 1; s <= steps; s++) {
         if (left === 0) { pos = Math.floor(rnd() * (r.length - block + 1)); left = block; }
-        w *= 1 + r[pos]; pos++; left--;
+        w = w * (1 + r[pos]) + deposit[s]; pos++; left--;
         if (s % stride === 0) samples[s / stride][p] = w;
+        else if (s === steps) samples[nOut - 1][p] = w;
       }
       terminal[p] = w;
     }
@@ -693,12 +698,13 @@
       pct.forEach(function (q) { bands[q].push(sortedQuantile(col, q / 100)); });
     });
     var losses = 0;
-    for (var i = 0; i < nPaths; i++) if (terminal[i] < 1) losses++;
+    for (var i = 0; i < nPaths; i++) if (terminal[i] < paid) losses++;
     return {
-      years: samples.map(function (_, k) { return k * stride / P; }),
+      years: samples.map(function (_, k) { return k === nOut - 1 ? years : k * stride / P; }),
       bands: bands,
       sorted: samples,
       paths: paths,
+      invested: invested,
       prob_loss: losses / nPaths,
       median_terminal: quantile(terminal, 0.5)
     };

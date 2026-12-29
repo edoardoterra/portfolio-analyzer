@@ -97,7 +97,7 @@ def middle(page, selector, fx=0.5, fy=0.5):
 # ------------------------------------------------------------------ content
 def test_every_tab_renders(page, server):
     open_dashboard(page, server, MIX)
-    assert "this portfolio" in page.inner_text("#hero-sentence")
+    assert "€10,000 invested" in page.inner_text("#hero-sentence")
     for tab in TABS:
         page.click(f"#tabbtn-{tab}")
         page.wait_for_timeout(700)
@@ -108,6 +108,23 @@ def test_every_tab_renders(page, server):
     assert page.locator("#stress-table tbody tr").count() == 11
     assert page.locator("#factor-table tbody tr").count() == 7
     assert page.locator("#kpis .kpi").count() == 8
+
+
+def test_every_chart_is_on_screen_and_says_what_it_shows(page, server):
+    open_dashboard(page, server, MIX)
+    for tab in ["risk", "optimize", "backtest", "stress", "factors", "projection"]:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_function("t => !document.querySelector('#tab-' + t + ' .loading')", arg=tab, timeout=20_000)
+        page.wait_for_timeout(300)
+        charts = page.evaluate("""t => [...document.querySelectorAll("#tab-" + t + " .plot")].map((n) => {
+          const c = n.querySelector("canvas"), d = c.getContext("2d").getImageData(0, 0, c.width || 1, c.height || 1).data;
+          let ink = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) ink++;
+          const say = document.querySelector("[data-guide=" + n.id + "]");
+          return { id: n.id, height: n.clientHeight, ink: ink / (d.length / 4), say: say ? say.innerText : "" };
+        })""", tab)
+        for c in charts:
+            assert c["height"] >= 100 and c["ink"] > 0.002, c
+            assert len(c["say"]) > 40 and "How to read it" in c["say"] and "{" not in c["say"], c
 
 
 @pytest.mark.parametrize("width,height", [(915, 666), (1366, 768), (1920, 1080)])
@@ -202,7 +219,7 @@ def test_the_author_and_his_website_are_on_the_page(page, server):
     assert "Developed by" in page.inner_text(".byline") and "Edoardo Terra" in page.inner_text(".footer")
 
 
-@pytest.mark.parametrize("lang,sentence", [("it", "questo portafoglio"), ("fr", "ce portefeuille")])
+@pytest.mark.parametrize("lang,sentence", [("it", "stessi soldi"), ("fr", "même argent")])
 def test_languages(new_page, server, lang, sentence):
     page = new_page()
     open_dashboard(page, server, MIX)
@@ -216,7 +233,7 @@ def test_languages(new_page, server, lang, sentence):
     page.wait_for_selector("body.ready")
     assert page.evaluate("document.documentElement.lang") == lang
     page.click("#langs [data-lang=en]")
-    page.wait_for_function("document.querySelector('#hero-sentence').textContent.includes('this portfolio')")
+    page.wait_for_function("document.querySelector('#hero-sentence').textContent.includes('The same money')")
 
 
 def test_the_browser_language_is_the_default(new_page, server):
@@ -365,6 +382,194 @@ def test_presets_add_up_to_100(page, server):
         weights = [float(page.input_value(f"#w-{i}")) for i in range(4)]
         assert sum(weights) == pytest.approx(100, abs=1e-6), preset
         assert page.is_hidden("#weights-total")
+
+
+def weights(page):
+    return page.evaluate("Object.assign({}, PAApp.state.weights)")
+
+
+def drag(page, x, y, dx=0, dy=0, steps=10):
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + dx, y + dy, steps=steps)
+    page.mouse.up()
+
+
+def test_a_slider_keeps_the_total_at_100_and_can_be_undone(page, server):
+    open_dashboard(page, server, MIX)
+    page.wait_for_timeout(600)
+    slider = page.locator(".asset input[type=range]").first
+    box = slider.bounding_box()
+    x, y = box["x"] + 7 + (box["width"] - 14) * 0.4, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"], y, steps=8)  # all the way to 100%...
+    page.mouse.move(x + 60, y, steps=8)  # ...and back: the others keep their proportions
+    page.wait_for_selector("#change:not([hidden])")
+    page.mouse.up()
+    page.wait_for_timeout(500)
+    w = weights(page)
+    assert w["SPY"] > 50 and sum(w.values()) == pytest.approx(100, abs=1e-6)
+    assert w["EFA"] / w["GLD"] == pytest.approx(20 / 15, rel=0.03)
+    assert page.locator("#change-rows .change-row").count() == 4
+    page.click("#change-undo")
+    page.wait_for_timeout(700)
+    assert weights(page) == {"SPY": 40, "EFA": 20, "TLT": 25, "GLD": 15}
+    assert page.is_hidden("#change") and page.is_hidden("#mix-undo")
+
+
+def test_undo_goes_back_through_assets_and_presets(page, server):
+    open_dashboard(page, server, MIX)
+    page.wait_for_timeout(500)
+    page.fill("#asset-search", "QQQ")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelectorAll('.asset').length === 5")
+    page.click("[data-preset=equal_weight]")
+    page.wait_for_function("PAApp.state.weights.QQQ === 20")
+    page.click("#chart-growth", position={"x": 5, "y": 5})  # the focus leaves the search box
+    page.keyboard.press("Control+z")
+    page.wait_for_function("PAApp.state.weights.EFA !== 20")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("document.querySelectorAll('.asset').length === 4")
+    assert weights(page) == {"SPY": 40, "EFA": 20, "TLT": 25, "GLD": 15}
+
+
+def test_typed_weights_can_be_brought_to_100(page, server):
+    open_dashboard(page, server, MIX)
+    page.fill("#w-0", "100")
+    page.wait_for_selector("#weights-total:not([hidden])")
+    page.click("#weights-fix")
+    page.wait_for_selector("#weights-total", state="hidden")
+    w = weights(page)
+    assert sum(w.values()) == pytest.approx(100, abs=1e-6) and w["SPY"] == pytest.approx(62.5)
+
+
+def test_weights_can_be_dragged_in_the_risk_chart(page, server):
+    open_dashboard(page, server, MIX + "&t=risk")
+    page.wait_for_timeout(1500)
+    page.locator("#chart-risk").scroll_into_view_if_needed()
+    box = page.locator("#chart-risk").bounding_box()
+    spot = page.evaluate("""() => { const c = PAApp.charts["chart-risk"], g = c.geo;
+      return { x: g.marks.get("w").values[0], y: g.T + g.rh * 0.75, scale: (g.R - g.L) / (g.hi - g.lo) }; }""")
+    drag(page, box["x"] + spot["x"], box["y"] + spot["y"], dx=-0.2 * spot["scale"])
+    page.wait_for_timeout(500)
+    w = weights(page)
+    assert w["SPY"] == pytest.approx(20, abs=1) and sum(w.values()) == pytest.approx(100, abs=1e-6)
+
+
+def test_the_amount_is_edited_in_the_headline_and_kept_in_the_link(new_page, server):
+    page = new_page()
+    open_dashboard(page, server, MIX)
+    before = page.inner_text("#hero-sentence b >> nth=0")
+    page.click("#hero-sentence .amount")
+    page.keyboard.type("25,000")
+    page.keyboard.press("Enter")
+    page.wait_for_function("location.hash.includes('a=25000')")
+    assert page.inner_text("#hero-sentence .amount") == "€25,000"
+    after = page.inner_text("#hero-sentence b >> nth=0")
+    number = [float(t.replace("€", "").replace(",", "")) for t in (before, after)]
+    assert number[1] == pytest.approx(number[0] * 2.5, rel=1e-3)
+
+    other = new_page()
+    open_dashboard(other, server, page.evaluate("location.hash"))
+    assert other.inner_text("#hero-sentence .amount") == "€25,000"
+    other.click("#tabbtn-projection")
+    assert other.input_value("#mc-amount") == "25000"
+
+
+def test_a_click_on_a_number_explains_it_with_the_amount(page, server):
+    open_dashboard(page, server, MIX)
+    for i in range(8):
+        page.locator("#kpis .kpi-value").nth(i).click()
+        assert "{" not in page.inner_text("#popover")
+        assert page.locator("#popover .mine").count() == 1, i
+        page.keyboard.press("Escape")
+        assert page.is_hidden("#popover")
+
+
+@pytest.mark.parametrize("width,height", [(1366, 768), (390, 844)])
+def test_every_guided_reading(new_page, server, width, height):
+    page = new_page(width=width, height=height)
+    open_dashboard(page, server, MIX)
+
+    def walk(button):
+        page.locator(button).scroll_into_view_if_needed()
+        page.click(button)
+        texts = []
+        while page.locator(".guide-card").count():
+            texts.append(page.inner_text(".guide-card p"))
+            box = page.locator(".guide-card").bounding_box()
+            assert box["x"] >= -1 and box["x"] + box["width"] <= width + 1, texts
+            page.click(".guide-actions .solid")
+        assert len(texts) >= 2 and not any("{" in t or "undefined" in t or "NaN" in t for t in texts), texts
+
+    for view in ["growth", "drawdown", "relative"]:
+        page.click(f"[data-view={view}]")
+        page.wait_for_timeout(700)
+        walk("#guide-growth")
+    for tab in ["risk", "optimize", "backtest", "stress", "factors", "projection"]:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_function("t => !document.querySelector('#tab-' + t + ' .loading')", arg=tab, timeout=20_000)
+        page.wait_for_timeout(300)
+        for i in range(page.locator(f"#tab-{tab} .guide-open").count()):
+            walk(f"#tab-{tab} .guide-open >> nth={i}")
+
+
+def test_a_guided_reading_follows_the_chart_and_closes(page, server):
+    open_dashboard(page, server, MIX)
+    page.wait_for_timeout(1200)
+    page.click("#guide-growth")
+    first = page.inner_text(".guide-card p")
+    page.click('[data-period="5Y"]')
+    page.wait_for_timeout(500)
+    assert page.inner_text(".guide-card p") != first  # the same step, the new numbers
+    page.keyboard.press("Escape")
+    assert page.locator(".guide-card").count() == 0
+    assert page.evaluate("PAApp.stage.spot") is None
+
+
+def test_a_crisis_can_be_relived_and_changed(page, server):
+    open_dashboard(page, server, MIX + "&t=stress")
+    page.wait_for_function("document.querySelector('#path-say').innerText.includes('worst day')")
+    title = page.inner_text("#path-title")
+    page.click("#path-play")
+    page.wait_for_function("document.querySelector('#path-say').innerText.startsWith('Day ')")
+    page.click("#path-play")
+    page.wait_for_function("document.querySelector('#path-say').innerText.includes('worst day')")
+    page.click("#path-next") if page.is_enabled("#path-next") else page.click("#path-prev")
+    page.wait_for_function("t => document.querySelector('#path-title').innerText !== t", arg=title)
+
+
+def test_goal_and_monthly_deposits(page, server):
+    open_dashboard(page, server, MIX + "&t=projection")
+    page.wait_for_timeout(2200)
+    chance = "Number(document.querySelector('#mc-say').innerText.match(/In ([\\d.]+)%/)[1])"
+    before = page.evaluate(chance)
+    page.locator("#chart-mc").scroll_into_view_if_needed()
+    box = page.locator("#chart-mc").bounding_box()
+    y = page.evaluate("(() => { const c = PAApp.charts['chart-mc']; return c.geo.y(c.spec.hlines[0].value); })()")
+    drag(page, box["x"] + 200, box["y"] + y, dy=40)  # a lower goal is easier
+    page.wait_for_timeout(700)
+    lower = page.evaluate(chance)
+    assert lower > before and "g=" in page.evaluate("location.hash")
+    goal = page.input_value("#mc-goal")
+    page.fill("#mc-monthly", "200")
+    page.press("#mc-monthly", "Tab")
+    page.wait_for_timeout(700)
+    assert page.evaluate(chance) > lower and page.input_value("#mc-goal") == goal
+    assert "€34,000 paid in" in page.inner_text("#mc-note")  # 10,000 and 120 deposits of 200
+
+
+def test_the_ring_moves_along_the_frontier(page, server):
+    open_dashboard(page, server, MIX + "&t=optimize")
+    page.wait_for_timeout(2500)
+    page.locator("#chart-frontier").scroll_into_view_if_needed()
+    box = page.locator("#chart-frontier").bounding_box()
+    x, y = page.evaluate("PAApp.charts['chart-frontier'].geo.marks.get('dial').p[0]")
+    before = page.inner_text("#dial-out")
+    drag(page, box["x"] + x, box["y"] + y, dx=-120)
+    assert page.inner_text("#dial-out") != before
+    assert weights(page)["SPY"] == 40  # looking is free: nothing is loaded
 
 
 def test_pin_and_compare(page, server):

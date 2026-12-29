@@ -46,7 +46,7 @@ def first_argument(text: str, start: int) -> str:
 
 def source_texts() -> set[str]:
     keys = set()
-    for name in ("kit", "app", "sections", "format"):
+    for name in ("kit", "app", "sections", "format", "guide"):
         code = (JS / f"{name}.js").read_text(encoding="utf-8")
         for m in re.finditer(r"(?<!\w)(?:T|I\.rich)\(", code):
             arg = first_argument(code, m.end())
@@ -59,6 +59,14 @@ def source_texts() -> set[str]:
             if "FACTOR" in block:
                 keys |= {name for name, _ in re.findall(r'\["([A-Z]\w+)", "([^"]+)"\]', block)}
         keys |= {s for _, s in re.findall(r' b\("(\w+)", "([^"]+)"', code)}
+        # sentences with bold numbers: say("id", "text", …) and the steps of the guided readings
+        for m in re.finditer(r'(?<!\w)say\("[\w-]+", ', code):
+            arg = re.sub(r'(?:===|!==)\s*"[^"]*"', "", first_argument(code, m.end()))
+            keys |= {json.loads(f'"{s}"') for s in STRING.findall(arg)}
+        if name == "guide":
+            for m in re.finditer(r"\btext: ", code):
+                arg = first_argument(code, m.end())
+                keys |= {json.loads(f'"{s}"') for s in STRING.findall(arg) if " " in s}
     for name in ("engine", "live", "app", "sections"):  # errors shown to the reader
         code = (JS / f"{name}.js").read_text(encoding="utf-8")
         keys |= set(re.findall(r'(?:new (?:Data)?Error|startSample)\("([^"]+[.!])"\)', code))

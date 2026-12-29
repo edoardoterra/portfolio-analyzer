@@ -27,13 +27,19 @@ The period on the timeline is the period of every number on the page. Whatever c
 | Pan | <kbd>Shift</kbd> + drag |
 | See a crisis | Click its red mark on the timeline |
 | Watch history unfold | **Play** |
-| Try another mix | Drag a slider: everything is computed again at every step |
-| Load an optimized mix | Click a point on the efficient frontier, or slide along it |
+| Understand a chart | Read the sentence above it, then **How to read it**: a guided reading on the real chart |
+| Try another mix | Drag a slider: the others make room, everything is computed again at every step |
+| See what the change did, or take it back | The **Before and now** card on the chart; **Undo** or <kbd>Ctrl</kbd> + <kbd>Z</kbd> |
+| Change the amount | Click the amount in the headline |
+| Load an optimized mix | Click a point on the efficient frontier, or drag the ring along it |
+| Balance the risk | Drag the handles in the risk chart |
+| Ask how likely a goal is | Drag the goal in the projection, with or without monthly deposits |
+| Go through a crisis | **Relive it**, day by day |
 | Start from a known portfolio | **Examples**: 60/40, permanent, all-weather and others |
 | Compare two mixes | **Pin to compare**, then change the weights |
 | Use the keyboard | Arrows to read, <kbd>+</kbd> <kbd>−</kbd> to zoom, <kbd>0</kbd> to reset |
 
-Every chart can show its numbers as a table, download them as CSV, save itself as an image or fill the screen. Every metric has an **info point (i)** with a plain explanation, the exact formula and how to read the result.
+Every chart can show its numbers as a table, download them as CSV, save itself as an image or fill the screen. Every metric has an **info point (i)** with what it means for the portfolio on screen, a plain explanation, the exact formula and how to read the result.
 
 ## What it does
 
@@ -47,7 +53,7 @@ Every chart can show its numbers as a table, download them as CSV, save itself a
 | **Backtest** | Walk-forward, out-of-sample test of five allocation rules with trading costs, and a **paired block bootstrap** that says whether their differences could be luck |
 | **Stress tests** | Eleven market episodes since 2000, day by day, in your currency |
 | **Factors** | Daily Fama-French five factors plus momentum (US or developed markets), Newey-West errors, return attribution |
-| **Projection** | Monte Carlo by block bootstrap, with an expected return you can change |
+| **Projection** | Monte Carlo by block bootstrap, with an expected return you can change, monthly deposits and the probability of reaching a goal |
 | **Your money** | Positions with units, cost and purchase date, typed or **imported from a broker's CSV**; profit or loss split between price and exchange rate |
 | **Output** | A link for every mix and setting, PDF report, JSON report, CSV series |
 
@@ -59,7 +65,7 @@ Every chart can show its numbers as a table, download them as CSV, save itself a
 
 ## How it stays honest
 
-- **What hindsight promises is next to what the rule delivered.** The Optimize tab sees the whole period. The Backtest tab lets the same rules see only the past, charges costs, and shows both Sharpe ratios. In December 2026, on the mix in the picture, Max Sharpe promised 0.80 over ten years; choosing from the two years before each date it delivered 0.50, and traded 268% of the portfolio a year.
+- **What hindsight promises is next to what the rule delivered.** The Optimize tab sees the whole period. The Backtest tab lets the same rules see only the past, charges costs, and shows both Sharpe ratios. In December 2026, on the mix in the picture, Max Sharpe promised 0.79 over ten years; choosing from the two years before each date it delivered 0.50, and traded 268% of the portfolio a year.
 - **Uncertainty is on the page.** Ten years of daily returns leave more than one point of doubt on a Sharpe ratio. The dashboard shows the interval and, when the data cannot rank the rules, says so in words.
 - **Years are calendar years.** A mix of US, Italian and Japanese shares has about 231 common trading days a year, crypto alone 365. Annual figures use the number each mix really has, not a fixed 252.
 - **Two implementations check each other.** Python is the reference; the browser engine is a port with no dependencies. The parity tests run both on the same data and compare every number.
@@ -140,6 +146,7 @@ docs/                    the dashboard, served by GitHub Pages
   js/engine.js           the Python calculations, ported
   js/models.js           backtest, VaR models, stress tests, factors, Black-Litterman
   js/kit.js              canvas charts: animation, measuring, zoom, timeline, keyboard
+  js/guide.js            the guided reading of each chart
   js/live.js  app.js  sections.js  format.js  info.js
   js/i18n.js  js/lang/   English, Italian, French
 scripts/                 data updater, ticker requests, sample data, pictures, file stamps
@@ -159,7 +166,7 @@ ruff check . && mypy        # style and types
 - **Known values and properties:** hand-computed metrics, GARCH parameters recovered from simulated data, the Basel table, factor betas recovered from synthetic returns, a cost-free backtest equal to the plain simulation, Black-Litterman returning the starting weights without views.
 - **Parity:** every metric, optimizer, backtest, VaR test, stress test and regression computed in Python and in Node on the same data.
 - **Languages:** no text without a translation, no translation without a text, the same placeholders in all three.
-- **Browser:** every tab in every language, zoom, timeline, crises, import, exports, 12 assets, a phone screen; any console error fails the test.
+- **Browser:** every tab in every language, zoom, timeline, crises, every guided reading, every handle, undo, import, exports, 12 assets, a phone screen; any console error fails the test.
 
 CI runs on Python 3.10 to 3.13.
 

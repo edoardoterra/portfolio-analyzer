@@ -4,15 +4,17 @@
  *   live.js               market data from the `data` branch
  *   kit.js                interactive charts
  *   sections.js           the tabs below the first screen
+ *   guide.js              the explanation of each chart, on the chart
  *   i18n.js, lang/        languages
  *
  * One idea holds the page together: the period on the timeline is the period of
  * every number. Zooming a chart, dragging the timeline or clicking a crisis all do
  * the same thing, they change that period.
+ * The second idea: a change of the mix always shows what it changed, and can be undone.
  */
 (function () {
   "use strict";
-  const E = window.PAEngine, M = window.PAModels, L = window.PALive, F = window.PAF, Kit = window.PAKit, I = window.PAI18n, S = window.PASections, CFG = window.PA_CONFIG;
+  const E = window.PAEngine, M = window.PAModels, L = window.PALive, F = window.PAF, Kit = window.PAKit, I = window.PAI18n, S = window.PASections, Guide = window.PAGuide, CFG = window.PA_CONFIG;
   const { $, el, icon, pct, num, money, date } = F, T = I.T;
   const TABS = ["overview", "risk", "optimize", "backtest", "stress", "factors", "projection", "holdings", "details"];
   const PERIODS = { "1Y": 1, "3Y": 3, "5Y": 5, "10Y": 10, "20Y": 20, MAX: 0 };
@@ -24,8 +26,11 @@
     period: "10Y", start: null, end: null,
     rebalance: "monthly", rf: 0.02, level: 0.95, window: 126, cap: 1, estimator: "ledoit_wolf",
     view: "growth", log: false, tab: "overview", roll: "vol", pair: null, compare: null,
-    mc: { amount: 10000, years: 10, block: 20, ret: null, seed: 11 }, fileName: ""
+    amount: 10000, mc: { years: 10, block: 20, ret: null, seed: 11, monthly: 0, goal: null }, fileName: "",
+    before: null // the mix before the last change: { symbols, weights }
   };
+  const AMOUNT = [1, 1e9];
+  const cash = (v) => F.cash(v, dataset ? dataset.base : "");
   let dataset = null, last = null, version = 0, renderVersion = 0, lastCheck = 0, timeline, stage;
   const rendered = {}, periodHistory = [], frontierCache = { key: "" };
 
@@ -39,12 +44,31 @@
   }
   function openPopover(button, key) {
     const item = info(key); closePopover(); popover.textContent = "";
-    popover.append(el("h3", { text: item.title }), el("p", { text: item.what }), el("p", { class: "formula", text: item.formula }), el("p", { text: item.read }));
+    const mine = last ? personal(key) : null;
+    popover.append(el("h3", { text: item.title }), mine ? el("p", { class: "mine" }, mine) : "", el("p", { text: item.what }), el("p", { class: "formula", text: item.formula }), el("p", { text: item.read }));
     popover.setAttribute("aria-label", item.title); popover.hidden = false;
     const r = button.getBoundingClientRect(), w = popover.offsetWidth, h = popover.offsetHeight, vw = document.documentElement.clientWidth;
     popover.style.left = Math.min(Math.max(12, r.left - 12), vw - w - 12) + scrollX + "px";
     popover.style.top = (r.bottom + h + 16 > innerHeight && r.top - h - 8 > 0 ? r.top - h - 8 : r.bottom + 8) + scrollY + "px";
     button.setAttribute("aria-expanded", "true"); openButton = button;
+  }
+  /* What a number means for this portfolio, with the amount invested. */
+  function personal(key) {
+    const r = last.report, p = r.summary.Portfolio, a = state.amount, b = (text) => el("b", { text }), n = Math.round(1 / (1 - state.level)), bench = last.benchmarkName, d = r.drawdown;
+    const total = { amount: b(cash(a)), value: b(cash(a * (1 + p.total_return))), start: date(r.period.start), end: date(r.period.end) };
+    switch (key) {
+      case "total_return": return I.rich("{amount} on {start} became {value} on {end}.", total);
+      case "cagr": return [...I.rich("{amount} on {start} became {value} on {end}.", total), ...(p.cagr > 0.01 ? [" ", ...I.rich("At this pace the money doubles in about {n} years.", { n: b(num(Math.log(2) / Math.log(1 + p.cagr), 0)) })] : [])];
+      case "volatility": return I.rich("If the future were like the past, two years out of three would end between {lo} and {hi}.", { lo: b(F.signed(p.cagr - p.volatility, 0)), hi: b(F.signed(p.cagr + p.volatility, 0)) });
+      case "sharpe": return p.sharpe_low > 0 ? I.rich("The whole interval, from {lo} to {hi}, is above zero: the portfolio paid more than cash, and that is hard to explain with luck alone.", { lo: b(num(p.sharpe_low, 1)), hi: b(num(p.sharpe_high, 1)) }) : I.rich("The interval, from {lo} to {hi}, includes zero: this history is too short to tell the result from luck.", { lo: b(num(p.sharpe_low, 1)), hi: b(num(p.sharpe_high, 1)) });
+      case "max_drawdown": { const w = E.wealth(r._series.returns), at = (x) => w[Math.max(0, last.data.dates.indexOf(x))] * a; return d.max_drawdown < -0.0005 ? I.rich("The portfolio went from {a} on {peak} to {b} on {trough}.", { a: b(cash(at(d.peak))), b: b(cash(at(d.trough))), peak: date(d.peak), trough: date(d.trough) }) : null; }
+      case "var_historical": return I.rich("With {amount} invested, one day in {n} costs more than {loss}.", { amount: b(cash(a)), n, loss: b(cash(a * Math.max(0, p.var_historical))) });
+      case "cvar_historical": return I.rich("With {amount} invested, the worst {p} of days cost {loss} on average.", { amount: b(cash(a)), p: pct(1 - state.level, 0), loss: b(cash(a * Math.max(0, p.cvar_historical))) });
+      case "beta": return r.benchmark ? I.rich("When {bench} loses 10%, this portfolio tends to move by {v}.", { bench, v: b(F.signed(-0.1 * r.benchmark.beta, 1)) }) : null;
+      case "alpha": return r.benchmark ? I.rich(r.benchmark.alpha >= 0 ? "Beyond what its ties with {bench} explain, the portfolio earned {v} a year: {money} on {amount}." : "Compared with what its ties with {bench} explain, the portfolio lost {v} a year: {money} on {amount}.", { bench, v: b(pct(Math.abs(r.benchmark.alpha), 1)), money: b(cash(Math.abs(r.benchmark.alpha) * a)), amount: cash(a) }) : null;
+      case "diversification_ratio": return state.symbols.length > 1 ? I.rich("Taken one by one, your assets swing on average {v} times as much as the mix.", { v: b(num(r.risk.diversification_ratio, 1)) }) : null;
+      default: return null;
+    }
   }
   function closePopover() { popover.hidden = true; if (openButton) openButton.setAttribute("aria-expanded", "false"); openButton = null; }
   document.addEventListener("click", (e) => {
@@ -66,7 +90,7 @@
     }
   }
   function loadExample(ex) {
-    state.weights = Object.assign({}, ex.weights); state.symbols = Object.keys(ex.weights); state.pair = null; markPreset(null);
+    rememberMix(); state.weights = Object.assign({}, ex.weights); state.symbols = Object.keys(ex.weights); state.pair = null; markPreset(null);
     buildWeights(); loadDataset("morph"); toast(T("Loaded: {name}", { name: T(ex.name) }));
   }
   /* What the chart can do: a line that leaves after a few seconds, and for good once the chart has been used. */
@@ -101,6 +125,7 @@
     if (TABS.includes(h.get("t"))) out.tab = h.get("t");
     if (["growth", "drawdown", "relative"].includes(h.get("s"))) out.view = h.get("s");
     if (h.has("cov")) out.estimator = h.get("cov") === "sample" ? "sample" : "ledoit_wolf";
+    n("a", AMOUNT[0], AMOUNT[1], "amount"); n("y", 1, 20, "years"); n("mo", 0, AMOUNT[1], "monthly"); n("g", 1, 1e12, "goal");
     if (h.get("l") in I.LANGS) out.lang = h.get("l");
     return out;
   }
@@ -110,6 +135,7 @@
     const w = {}; for (const s of state.symbols) w[s] = state.weights[s];
     let q = `p=${mix(w)}&b=${state.benchmark}&c=${state.base || "local"}&r=${state.period === "custom" ? state.start + "_" + state.end : state.period}&rb=${state.rebalance}&rf=${Math.round(state.rf * 1e4) / 100}` +
       `&v=${Math.round(state.level * 100)}&w=${state.window}&cap=${Math.round(state.cap * 100)}&cov=${state.estimator === "sample" ? "sample" : "lw"}&s=${state.view}&t=${state.tab}`;
+    if (state.amount !== 10000) q += "&a=" + state.amount; if (state.mc.years !== 10) q += "&y=" + state.mc.years; if (state.mc.monthly) q += "&mo=" + state.mc.monthly; if (state.mc.goal) q += "&g=" + state.mc.goal;
     if (state.compare) q += "&cmp=" + mix(state.compare);
     if (location.hash.slice(1) !== q) history.replaceState(null, "", "#" + q);
   }
@@ -121,8 +147,8 @@
     I.set(hs.lang || I.preferred(F.store.get("pa-lang"))).then(() => {
       stage = new Kit.Plot($("chart-growth"), { time: true, legend: $("legend-growth") });
       timeline = new Kit.Timeline($("timeline"), { onInput: (r) => setRange(r, true), onChange: () => settle(), onEvent: (ev) => showDates(ev.start, ev.end) });
-      S.init(A); buildTools(); translated(); bindControls();
-      window.PAApp = { last: () => last, state, stage }; // for tests and the curious
+      S.init(A); Guide.init(A); buildTools(); translated(); bindControls();
+      window.PAApp = { last: () => last, state, stage, charts }; // for tests and the curious
       stage.loading(true);
       L.loadManifest().then((m) => startLive(m, hs)).catch((err) => {
         console.warn("Live data unavailable:", err);
@@ -138,7 +164,8 @@
     let w = keep(hs.weights); if (!Object.keys(w).length) w = keep(m.default_portfolio);
     state.weights = w; state.symbols = Object.keys(w);
     state.benchmark = hs.benchmark !== undefined ? (ok.has(hs.benchmark) ? hs.benchmark : "") : ok.has(m.default_benchmark) ? m.default_benchmark : "";
-    for (const k of ["base", "period", "start", "end", "rebalance", "rf", "level", "window", "cap", "tab", "estimator", "view"]) if (hs[k] !== undefined) state[k] = hs[k];
+    for (const k of ["base", "period", "start", "end", "rebalance", "rf", "level", "window", "cap", "tab", "estimator", "view", "amount"]) if (hs[k] !== undefined) state[k] = hs[k];
+    if ([1, 3, 5, 10, 20].includes(hs.years)) state.mc.years = hs.years; if (hs.monthly) state.mc.monthly = hs.monthly; if (hs.goal) state.mc.goal = hs.goal;
     const cmp = keep(hs.compare); state.compare = Object.keys(cmp).length ? cmp : null;
     document.body.className = "mode-live"; $("dev-banner").hidden = !m.simulated;
     syncControls(); showTab(state.tab, true); renderStatus(); renderMarkets(); buildBenchmark(); buildWeights(); buildExamples();
@@ -150,7 +177,7 @@
   function startSample(message) { noticeKey = message; $("notice").textContent = T(message); $("notice").hidden = false; useFileData(E.parseCSV(window.PA_SAMPLE_CSV), "", "sample"); }
   function useFileData(parsed, name, mode) {
     state.mode = mode; state.fileName = name; state.symbols = parsed.assets.slice(); state.weights = {}; for (const a of parsed.assets) state.weights[a] = 100 / parsed.assets.length;
-    state.benchmark = ""; state.compare = null; state.pair = null; state.period = "MAX"; periodHistory.length = 0;
+    state.benchmark = ""; state.compare = null; state.before = null; mixHistory.length = 0; state.pair = null; state.period = "MAX"; periodHistory.length = 0;
     dataset = { data: parsed, benchmarkPrices: null, benchmark: null, currencies: {}, base: null }; version++;
     document.body.className = "mode-" + mode; $("markets").hidden = true;
     syncControls(); showTab(state.tab, true); renderStatus(); buildBenchmark(); buildWeights(); compute("reveal");
@@ -158,7 +185,7 @@
 
   function loadDataset(how) {
     const v = ++version; $("stage").classList.add("busy");
-    const extra = state.compare ? Object.keys(state.compare).filter((s) => !state.symbols.includes(s)) : [];
+    const extra = [...new Set([...Object.keys(state.compare || {}), ...(state.before ? state.before.symbols : [])])].filter((s) => !state.symbols.includes(s));
     return L.buildDataset(state.symbols, { base: state.base, benchmark: state.benchmark || null, extra }).then((ds) => {
       if (v !== version) return;
       if (ds.data.dates.length < 3) throw new Error("These assets have no dates in common.");
@@ -216,7 +243,8 @@
       const sim = E.simulate(full, target, state.rebalance); // the whole history, for the timeline and the rolling charts
       last = { report, data, range: [i0, i1], cap, full: { returns: sim.returns, dates: sim.dates, P: E.periodsPerYear(full.dates) }, opt: { mu: s.moments.mu, cov: s.optCov }, shrinkage: report.expected.shrinkage,
         benchmarkName: bench, benchmarkSummary: s.benchmarkReturns ? E.summary(s.benchmarkReturns, state.rf, state.level, s.P) : null, compare: null };
-      if (state.compare) last.compare = comparePinned(data, i0, i1);
+      if (state.compare) last.compare = otherMix(state.compare, data, i0, i1);
+      last.before = state.before ? otherMix(state.before.weights, data, i0, i1) : null;
       showError(null); render(how, live);
       if (!live) {
         settled = { period: state.period, start: state.start, end: state.end }; writeHash();
@@ -233,18 +261,21 @@
     }
     return frontierCache;
   }
-  function comparePinned(data, i0, i1) {
-    const full = dataset.data, syms = Object.keys(state.compare);
+  /* The same period with other weights: the pinned mix, or the mix before the last change. */
+  const mixMemo = new Map();
+  function otherMix(weights, data, i0, i1) {
+    const full = dataset.data, syms = Object.keys(weights), key = [version, i0, i1, state.rebalance, state.rf, state.level, syms.map((s) => s + ":" + weights[s])].join("|");
+    if (mixMemo.has(key)) return mixMemo.get(key); if (mixMemo.size > 6) mixMemo.clear();
     const cols = syms.map((s) => { const j = full.assets.indexOf(s); return j > -1 ? full.prices.slice(i0, i1 + 1).map((r) => r[j]) : dataset.extraPrices && dataset.extraPrices[s] ? dataset.extraPrices[s].slice(i0, i1 + 1) : null; });
     if (cols.some((c) => !c)) return null;
-    const d = { assets: syms, dates: data.dates, prices: data.dates.map((_, t) => cols.map((c) => c[t])) }, target = E.normalizeWeights(state.compare, syms), sim = E.simulate(d, target, state.rebalance);
-    return { returns: sim.returns, summary: E.summary(sim.returns, state.rf, state.level, last.report._series.P), weights: target, assets: syms };
+    const d = { assets: syms, dates: data.dates, prices: data.dates.map((_, t) => cols.map((c) => c[t])) }, target = E.normalizeWeights(weights, syms), sim = E.simulate(d, target, state.rebalance);
+    const out = { returns: sim.returns, summary: E.summary(sim.returns, state.rf, state.level, last.report._series.P), weights: target, assets: syms }; mixMemo.set(key, out); return out;
   }
 
   // -------------------------------------------------------------- render
   function render(how, live) {
     renderVersion++;
-    renderSentence(); renderStage(how); renderTimeline(live); renderKpis(live); markPeriod();
+    renderSentence(); renderStage(how); renderChange(); renderTimeline(live); renderKpis(live); markPeriod();
     if (live) S.live(state.tab, last); else if (rendered[state.tab] === undefined) openTab(state.tab); else renderTab(state.tab, how);
   }
   const chartsIn = (tab) => Object.keys(charts).filter((id) => $("tab-" + tab).contains($(id))).map((id) => charts[id]);
@@ -258,6 +289,7 @@
     requestAnimationFrame(() => setTimeout(() => { if (state.tab === tab && last && rendered[tab] !== renderVersion) renderTab(tab, "reveal"); }, 0));
   }
   function showTab(tab, quiet) {
+    if (tab !== state.tab) Guide.close();
     state.tab = TABS.includes(tab) ? tab : "overview";
     for (const t of TABS) { const on = t === state.tab, b = $("tabbtn-" + t); $("tab-" + t).hidden = !on; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; if (on) { const box = $("tabs"); box.scrollLeft = b.offsetLeft - (box.clientWidth - b.offsetWidth) / 2; } }
     if (!quiet) writeHash();
@@ -268,21 +300,34 @@
   function tabsToTop() { scrollTo({ top: Math.round($("kpis").getBoundingClientRect().bottom + scrollY), behavior: F.reducedMotion ? "auto" : "smooth" }); }
 
   const isPriceIndex = (s) => { const a = L.asset(s); return !!a && a.type === "index"; };
-  function renderSentence() {
-    const r = last.report, p = r.summary.Portfolio, days = F.daysBetween(r.period.start, r.period.end), short = days < 330, h = $("hero-sentence"), b = (text) => el("b", { text });
-    const toLast = last.range[1] === dataset.data.dates.length - 1, v = short ? p.total_return : p.cagr, up = v >= 0;
-    const when = { span: F.span(days), start: date(r.period.start), end: date(r.period.end), ret: b(pct(Math.abs(v), 1)), vol: b(pct(p.volatility, 1)) };
-    const lead = toLast ? (short ? (up ? "Over the last {span} this portfolio gained {ret} in total, with a volatility of {vol} a year." : "Over the last {span} this portfolio lost {ret} in total, with a volatility of {vol} a year.")
-      : (up ? "Over the last {span} this portfolio grew {ret} a year, with a volatility of {vol}." : "Over the last {span} this portfolio lost {ret} a year, with a volatility of {vol}."))
-      : (short ? (up ? "From {start} to {end} this portfolio gained {ret} in total, with a volatility of {vol} a year." : "From {start} to {end} this portfolio lost {ret} in total, with a volatility of {vol} a year.")
-        : (up ? "From {start} to {end} this portfolio grew {ret} a year, with a volatility of {vol}." : "From {start} to {end} this portfolio lost {ret} a year, with a volatility of {vol}."));
-    const d = r.drawdown, parts = [...I.rich(lead, when), " "];
-    if (d.max_drawdown < -0.0005) parts.push(...I.rich(d.recovery ? "Its worst fall was {fall}, and it took {time} to recover." : "Its worst fall was {fall}, and it has not recovered yet.", { fall: b(pct(d.max_drawdown, 1)), time: d.recovery ? F.span(F.daysBetween(d.trough, d.recovery)) : "" }), " ");
-    if (last.benchmarkSummary) {
-      const bs = last.benchmarkSummary, diff = v - (short ? bs.total_return : bs.cagr), nodes = { bench: last.benchmarkName, diff: b(num(Math.abs(diff * 100), 1)) };
-      parts.push(...I.rich(short ? (diff >= 0 ? "It beat {bench} by {diff} points." : "It trailed {bench} by {diff} points.") : (diff >= 0 ? "It beat {bench} by {diff} points a year." : "It trailed {bench} by {diff} points a year."), nodes));
-    }
+  /* The amount in the headline is a control: a click turns it into a field. */
+  function amountNode() {
+    return el("button", { type: "button", class: "amount", text: cash(state.amount), title: T("Change the amount"), "aria-label": T("Change the amount") + ": " + cash(state.amount), onclick: (e) => {
+      const input = el("input", { type: "text", class: "amount-input", inputmode: "decimal", value: String(state.amount), style: `width:${String(state.amount).length + 2.5}ch`, "aria-label": T("Amount invested") }); let done = false;
+      const end = (keep) => { if (done) return; done = true; const v = keep ? parseAmount(input.value) : null; if (v) setAmount(v); renderSentence(true); };
+      input.addEventListener("keydown", (k) => { if (k.key === "Enter") end(true); else if (k.key === "Escape") end(false); else return; k.preventDefault(); k.stopPropagation(); $("hero-sentence").querySelector(".amount").focus(); }); input.addEventListener("blur", () => end(true));
+      e.currentTarget.replaceWith(input); input.focus(); input.select();
+    } });
+  }
+  /* "10.000", "10,000", "10 000 €" and "10000,50" are all numbers. */
+  function parseAmount(text) { let t = text.replace(/[^\d.,]/g, ""); const m = t.match(/[.,](\d{1,2})$/); t = m ? t.slice(0, -m[0].length).replace(/[.,]/g, "") + "." + m[1] : t.replace(/[.,]/g, ""); const v = Number(t); return v > 0 ? Math.min(AMOUNT[1], Math.max(AMOUNT[0], v)) : null; }
+  function setAmount(v) {
+    if (!(v > 0) || v === state.amount) { $("mc-amount").value = state.amount; return; }
+    state.amount = Math.min(AMOUNT[1], Math.max(AMOUNT[0], v)); $("mc-amount").value = state.amount; if (last) { render("morph"); writeHash(); }
+  }
+  function renderSentence(force) {
+    const h = $("hero-sentence"); if (!force && h.querySelector("input")) return; // being edited
+    const r = last.report, p = r.summary.Portfolio, days = F.daysBetween(r.period.start, r.period.end), short = days < 330, b = (text) => el("b", { text });
+    const now = last.range[1] === dataset.data.dates.length - 1, d = r.drawdown;
+    const when = { amount: amountNode(), span: F.span(days), start: date(r.period.start), end: date(r.period.end), value: b(cash(state.amount * (1 + p.total_return))), ret: b(F.signed(short ? p.total_return : p.cagr, 1)) };
+    const lead = now ? (short ? "{amount} invested {span} ago would be worth {value} today: {ret} in total." : "{amount} invested {span} ago would be worth {value} today: {ret} a year.")
+      : (short ? "{amount} invested from {start} to {end} would have become {value}: {ret} in total." : "{amount} invested from {start} to {end} would have become {value}: {ret} a year.");
+    const parts = [...I.rich(lead, when), " "];
+    if (d.max_drawdown < -0.0005) parts.push(...I.rich(d.recovery ? "The worst fall was {fall}, recovered in {time}." : "The worst fall was {fall}, not recovered yet.", { fall: b(pct(-d.max_drawdown, 1)), time: d.recovery ? F.span(F.daysBetween(d.trough, d.recovery)) : "" }), " ");
+    if (last.benchmarkSummary) parts.push(...I.rich(now ? "The same money in {bench} would be worth {value}." : "The same money in {bench} would have become {value}.", { bench: last.benchmarkName, value: b(cash(state.amount * (1 + last.benchmarkSummary.total_return))) }));
     h.textContent = ""; h.append(...parts);
+    // the chart below must not jump while a slider moves: the headline can grow, and shrinks again only with a new period or width
+    const place = [innerWidth, r.period.start, r.period.end, I.lang()].join(); if (h._place !== place) { h._place = place; h.style.minHeight = ""; } h.style.minHeight = h.offsetHeight + "px";
     // the small print next to the period
     const notes = [T("{n} daily returns", { n: F.count(r.period.observations) })];
     const fd = dataset.firstDates; if (fd) { const late = state.symbols.reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); if (late && fd[late] > "2000-12-31") notes.push(T("history starts with {asset} in {month}", { asset: late, month: F.month(fd[late]) })); }
@@ -298,19 +343,23 @@
     if (state.view === "relative" && !bench) state.view = "growth";
     $("view-relative").disabled = !bench; $("log-toggle").hidden = state.view !== "growth";
     for (const b of $("stage-view").children) b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
-    const marks = [], P = T("Portfolio"), pin = T("Pinned");
-    let y, regions = [], hlines = [];
+    const marks = [], P = T("Portfolio"), pin = T("Pinned"), was = last.before, before = T("Before"), k = state.amount, scaled = (arr) => arr.map((v) => v * k), highs = []; let peak = 0;
+    for (const v of w) highs.push(peak = Math.max(peak, v));
+    let tipNote = null, y, regions = [], hlines = [];
     if (state.view === "growth") {
-      data.assets.forEach((a, j) => { const p0 = data.prices[0][j]; marks.push({ id: "a:" + a, type: "line", name: a, color: assetColor(j), dash: assetDash(j), width: 1.4, y: data.prices.map((row) => row[j] / p0), tag: data.assets.length <= 6 }); });
-      if (bench && !data.assets.includes(name)) marks.push({ id: "bench", type: "line", name, color: "--ink-3", dash: [6, 4], width: 1.6, y: E.wealth(bench), tag: true });
-      if (last.compare) marks.push({ id: "pin", type: "line", name: pin, color: "--accent", width: 2.2, y: E.wealth(last.compare.returns), tag: true });
-      marks.push({ id: "portfolio", type: "line", name: P, color: "--ink", width: 2.75, y: w, fill: state.log ? undefined : "base", fillAlpha: 0.2, tag: true, lead: true });
-      y = { format: F.numTick, tip: (v) => num(v, 2), log: state.log };
-      for (const m of marks) m.tagFormat = (v) => num(v, 2);
+      data.assets.forEach((a, j) => { const p0 = data.prices[0][j]; marks.push({ id: "a:" + a, type: "line", name: a, color: assetColor(j), dash: assetDash(j), width: 1.4, y: data.prices.map((row) => row[j] / p0 * k), tag: data.assets.length <= 6 }); });
+      if (bench && !data.assets.includes(name)) marks.push({ id: "bench", type: "line", name, color: "--ink-3", dash: [6, 4], width: 1.6, y: scaled(E.wealth(bench)), tag: true });
+      if (last.compare) marks.push({ id: "pin", type: "line", name: pin, color: "--accent", width: 2.2, y: scaled(E.wealth(last.compare.returns)), tag: true });
+      if (was) marks.push({ id: "before", type: "line", name: before, color: "--ink-2", dash: [2, 4], width: 2, y: scaled(E.wealth(was.returns)), tag: true });
+      marks.push({ id: "portfolio", type: "line", name: P, color: "--ink", width: 2.75, y: scaled(w), fill: state.log ? undefined : "base", fillAlpha: 0.2, tag: true, lead: true });
+      y = { format: (v, step) => F.cashTick(v, step, dataset.base), tip: cash, log: state.log };
+      for (const m of marks) m.tagFormat = cash;
+      tipNote = (i) => (w[i] >= highs[i] ? T("Portfolio at a new high") : T("Portfolio {fall} from its peak", { fall: pct(w[i] / highs[i] - 1, 1) }));
       const d = r.drawdown; if (d.max_drawdown < -0.02) regions = [{ from: d.peak, to: d.trough, color: "--down", label: T("Worst fall {fall}", { fall: pct(d.max_drawdown, 1) }) }];
     } else if (state.view === "drawdown") {
       if (bench) marks.push({ id: "bench", type: "line", name, color: "--ink-3", dash: [6, 4], width: 1.6, y: E.drawdownSeries(bench), tag: true });
       if (last.compare) marks.push({ id: "pin", type: "line", name: pin, color: "--accent", width: 2.2, y: E.drawdownSeries(last.compare.returns), tag: true });
+      if (was) marks.push({ id: "before", type: "line", name: before, color: "--ink-2", dash: [2, 4], width: 2, y: E.drawdownSeries(was.returns), tag: true });
       marks.push({ id: "portfolio", type: "line", name: P, color: "--ink", width: 2.25, y: E.drawdownSeries(s.returns), fill: 0, fillDown: true, fillAlpha: 0.3, tag: true, lead: true });
       y = { format: F.pctTick, tip: (v) => pct(v, 1), zero: true, max: 0 }; for (const m of marks) m.tagFormat = (v) => pct(v, 1);
     } else {
@@ -320,7 +369,7 @@
       y = { format: F.pctTick, tip: (v) => F.signed(v, 1), zero: true }; hlines = [{ value: 0, label: name, over: true }]; for (const m of marks) m.tagFormat = (v) => F.signed(v, 1);
     }
     stage.update(Object.assign({
-      label: T("Value of the portfolio over time"), dates, marks, y, regions, hlines, measure: measurer(dates, w, bench ? E.wealth(bench) : null, data, name), onPlay: playHud(w, dates), title: $("stage-view").querySelector("[aria-pressed=true]").textContent
+      label: T("Value of the portfolio over time"), dates, marks, y, regions, hlines, tipNote, measure: measurer(dates, w, bench ? E.wealth(bench) : null, data, name), onPlay: playHud(w, dates), title: $("stage-view").querySelector("[aria-pressed=true]").textContent
     }, nav(dates)), how);
   }
   /* What happened between two dates, for the measuring card. */
@@ -329,7 +378,7 @@
       let peak = w[a], fall = 0; for (let i = a; i <= b; i++) { peak = Math.max(peak, w[i]); fall = Math.min(fall, w[i] / peak - 1); }
       const days = F.daysBetween(dates[a], dates[b]), rows = [{ color: "--ink", name: T("Portfolio"), value: F.signed(w[b] / w[a] - 1, 1) }];
       if (days > 400) rows.push({ name: T("a year"), value: F.signed((w[b] / w[a]) ** (365.25 / days) - 1, 1) });
-      rows.push({ name: T("worst fall inside"), value: pct(fall, 1) });
+      rows.push({ name: T("in money"), value: cash(state.amount * w[a]) + " → " + cash(state.amount * w[b]) }, { name: T("worst fall inside"), value: pct(fall, 1) });
       if (bw) rows.push({ color: "--ink-3", name: benchName, value: F.signed(bw[b] / bw[a] - 1, 1) });
       data.assets.slice(0, 8).forEach((s, j) => rows.push({ color: assetColor(j), name: s, value: F.signed(data.prices[b][j] / data.prices[a][j] - 1, 1) }));
       return { title: T("{start} to {end}, {span}", { start: date(dates[a]), end: date(dates[b]), span: F.span(days) }), rows };
@@ -337,13 +386,38 @@
   }
   function playHud(w, dates) {
     const hud = $("play-hud"); let peak = 1, seen = -1;
-    return (i) => { if (i < seen) { peak = 1; seen = -1; } for (let k = seen + 1; k <= i; k++) peak = Math.max(peak, w[k]); seen = i; hud.textContent = ""; hud.append(F.month(dates[i]), el("b", { text: num(w[i], 2) }), el("span", { text: w[i] >= peak ? T("a new high") : T("{fall} from the peak", { fall: pct(w[i] / peak - 1, 1) }) })); };
+    return (i) => { if (i < seen) { peak = 1; seen = -1; } for (let k = seen + 1; k <= i; k++) peak = Math.max(peak, w[k]); seen = i; hud.textContent = ""; hud.append(F.month(dates[i]), el("b", { text: cash(w[i] * state.amount) }), el("span", { text: w[i] >= peak ? T("a new high") : T("{fall} from the peak", { fall: pct(w[i] / peak - 1, 1) }) })); };
   }
   function togglePlay() {
     const b = $("play"), hud = $("play-hud"), idle = () => { hud.hidden = true; b.textContent = ""; b.append(icon("play"), T("Play")); };
     if (state.view !== "growth") { state.view = "growth"; renderStage("none"); }
     hud.hidden = false; const on = stage.play(Math.min(16000, 5000 + last.report.period.observations * 3), idle);
     if (on) { b.textContent = ""; b.append(icon("stop"), T("Stop")); }
+  }
+
+  // ------------------------------------------- what a change of the mix did
+  const mixHistory = []; let lastTag = null, lastTime = 0, changeTimer = 0;
+  /* Called before every change of the mix. Steps with the same tag close in time are one change. */
+  function rememberMix(tag) {
+    const t = Date.now(), again = tag && tag === lastTag && t - lastTime < 1200; lastTag = tag || null; lastTime = t; if (again || !state.symbols.length) return;
+    const any = state.symbols.some((s) => state.weights[s] > 0); state.before = { symbols: state.symbols.slice(), weights: Object.fromEntries(state.symbols.map((s) => [s, any ? state.weights[s] : 1])) };
+    mixHistory.push(state.before); if (mixHistory.length > 40) mixHistory.shift(); $("mix-undo").hidden = false;
+  }
+  function undoMix() {
+    const m = mixHistory.pop(); if (!m) return; state.before = null; lastTag = null; $("mix-undo").hidden = !mixHistory.length; markPreset(null); toast(T("Back to the previous mix"));
+    if (m.symbols.join() === state.symbols.join()) { glide(m.weights); return; }
+    state.symbols = m.symbols.slice(); state.weights = Object.assign({}, m.weights); state.pair = null; buildWeights(); loadDataset("morph");
+  }
+  function endChange() { clearTimeout(changeTimer); if (!state.before) return; state.before = null; if (last) { last.before = null; renderStage("morph"); renderChange(); } }
+  function renderChange() {
+    const box = $("change"), q = last.before; if (!q) { box.hidden = true; return; }
+    const p = last.report.summary.Portfolio, o = q.summary, short = F.daysBetween(last.report.period.start, last.report.period.end) < 330;
+    if (["total_return", "volatility", "max_drawdown"].every((f) => Math.abs(p[f] - o[f]) < 5e-5)) { box.hidden = true; return; }
+    const row = (name, f, show, good) => { const d = (p[f] - o[f]) * good; return el("div", { class: "change-row" }, [el("span", { text: name }), el("s", { text: show(o[f]) }), el("b", { class: d > 5e-5 ? "up" : d < -5e-5 ? "down" : "", text: show(p[f]) })]); };
+    const list = $("change-rows"); list.textContent = "";
+    list.append(row(T("Final value"), "total_return", (v) => cash(state.amount * (1 + v)), 1), short ? "" : row(T("Return a year"), "cagr", (v) => pct(v, 1), 1), row(T("Volatility"), "volatility", (v) => pct(v, 1), -1), row(T("Worst fall"), "max_drawdown", (v) => pct(v, 1), 1));
+    box.style.setProperty("--left", (stage.geo ? Math.round(stage.geo.L) + 10 : 60) + "px"); box.classList.toggle("low", state.view === "drawdown"); box.hidden = false;
+    clearTimeout(changeTimer); const later = () => { changeTimer = setTimeout(() => { if (box.matches(":hover, :focus-within")) later(); else endChange(); }, 14000); }; later();
   }
 
   let timelineKey = "";
@@ -372,7 +446,7 @@
   function renderKpis(live) {
     const box = $("kpis"), list = kpiSpecs(), key = list.map((k) => k[0] + k[1]).join() + I.lang();
     if (box._key !== key) { box._key = key; box.textContent = ""; for (const k of list) box.append(el("div", { class: "kpi" }, [el("div", { class: "kpi-label" }, [el("span", { text: k[1], title: k[1] }), infoButton(k[0])]), el("div", { class: "kpi-value" }), el("div", { class: "kpi-sub" })])); }
-    list.forEach((k, i) => { const tile = box.children[i]; roll(tile.children[1], k[2], k[3], live); tile.children[2].textContent = k[4] || k[5]; });
+    list.forEach((k, i) => { const tile = box.children[i]; tile.onclick = (e) => { if (!e.target.closest(".info")) { e.stopPropagation(); tile.querySelector(".info").click(); } }; roll(tile.children[1], k[2], k[3], live); tile.children[2].textContent = k[4] || k[5]; });
   }
   /* Numbers run to their new value. */
   function roll(node, to, fmt, instant) {
@@ -398,9 +472,11 @@
       const row = el("div", { class: "asset", style: `--c:var(${assetColor(i)})`, "data-symbol": s }, [
         el("label", { class: "asset-id", for: "w-" + i }, [el("strong", { text: s })]), el("canvas", { class: "spark", "aria-hidden": "true" }), el("span", { class: "asset-weight" }, [n]), remove,
         el("span", { class: "asset-name", text: assetName(s), title: assetName(s) }), el("span", { class: "asset-price" }), range]);
-      const show = (v, skip) => { if (skip !== n) n.value = v.toFixed(1); if (skip !== range) range.value = v; row.style.setProperty("--v", v + "%"); };
-      const input = (src) => () => { const v = Math.max(0, Math.min(100, Number(src.value) || 0)); state.weights[s] = v; show(v, src); mixChanged(); markPreset(null); liveCompute(); slow(); };
-      n.addEventListener("input", input(n)); range.addEventListener("input", input(range)); n.addEventListener("change", () => show(state.weights[s]));
+      const show = (v, skip) => { if (skip !== n) n.value = v.toFixed(1); if (skip !== range) range.value = v; row.style.setProperty("--v", v + "%"); }; let typed = false;
+      n.addEventListener("focus", () => { typed = false; }); n.addEventListener("change", () => show(state.weights[s]));
+      n.addEventListener("input", () => { if (!typed) { typed = true; rememberMix(); } const v = Math.max(0, Math.min(100, Number(n.value) || 0)); state.weights[s] = v; show(v, n); mixChanged(); markPreset(null); liveCompute(); slow(); });
+      range.addEventListener("input", () => slide(s, Number(range.value), range)); range.addEventListener("change", release);
+      row.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse" && !e.buttons) Kit.focus("a:" + s); }); range.addEventListener("pointerdown", () => Kit.focus(null)); row.addEventListener("pointerleave", () => Kit.focus(null));
       row._show = show; show(state.weights[s]); box.append(row);
     });
     mixChanged(); buildQuotes();
@@ -408,11 +484,22 @@
     $("asset-search").placeholder = full ? T("The mix is full: {max} assets", { max: CFG.maxAssets }) : T("Add an asset: name or ticker");
   }
   const slow = F.debounce(() => compute("none"), 180);
+  /* A slider moves the others too, in proportion, so the mix always makes 100%. The proportions are
+     those of when the slider was taken: going to 100% and back changes nothing. */
+  let grab = null;
+  function slide(s, v, from) {
+    if (!grab || grab.symbol !== s) { rememberMix("w:" + s); grab = { symbol: s, weights: Object.assign({}, state.weights) }; }
+    const others = state.symbols.filter((x) => x !== s), sum = others.reduce((a, x) => a + grab.weights[x], 0); if (!others.length) v = 100;
+    for (const x of others) state.weights[x] = sum > 0 ? grab.weights[x] / sum * (100 - v) : (100 - v) / others.length;
+    state.weights[s] = v; for (const row of $("weights").children) row._show(state.weights[row.dataset.symbol], row.dataset.symbol === s ? from : null);
+    mixChanged(); markPreset(null); liveCompute(); // the slow part waits for the release
+  }
+  function release() { if (!grab) return; grab = null; lastTime = Date.now(); state.weights = round100(state.weights); for (const row of $("weights").children) row._show(state.weights[row.dataset.symbol]); mixChanged(); compute("none"); }
   function mixChanged() {
     const total = state.symbols.reduce((a, s) => a + state.weights[s], 0), bar = $("mixbar");
     while (bar.children.length < state.symbols.length) bar.append(el("i")); while (bar.children.length > state.symbols.length) bar.lastChild.remove();
     state.symbols.forEach((s, i) => { bar.children[i].style.setProperty("--c", `var(${assetColor(i)})`); bar.children[i].style.width = (total ? state.weights[s] / total * 100 : 0) + "%"; });
-    const off = Math.abs(total - 100) >= 0.05; $("weights-total").hidden = !off; if (off) $("weights-total").textContent = T("The weights add up to {total}: they are scaled to 100% in the analysis.", { total: pct(total / 100, 1) });
+    const off = Math.abs(total - 100) >= 0.05; $("weights-total").hidden = !off; if (off) $("weights-total-text").textContent = T("The weights add up to {total}: they are scaled to 100% in the analysis.", { total: pct(total / 100, 1) });
   }
   /* Weights with one decimal that add up to exactly 100: the largest takes the rounding. */
   function round100(w) {
@@ -421,9 +508,10 @@
     out[big] = Math.round((out[big] + 100 - sum) * 10) / 10; return out;
   }
   /* Load new weights: the sliders glide while the charts change shape. */
-  function setWeights(fractions, message) {
+  function setWeights(fractions, message) { rememberMix(); glide(fractions); if (message) toast(message); }
+  function glide(fractions) {
     const from = {}, to = round100(Object.fromEntries(state.symbols.map((s) => [s, fractions[s] || 0]))); for (const s of state.symbols) { from[s] = state.weights[s]; state.weights[s] = to[s]; }
-    mixChanged(); compute("morph"); if (message) toast(message);
+    mixChanged(); compute("morph");
     const rows = [...$("weights").children], t0 = performance.now(), dur = F.reducedMotion ? 0 : 520;
     const step = (t) => { const u = dur ? Math.min(1, Math.max(0, (t - t0) / dur)) : 1, e = 1 - (1 - u) ** 3; rows.forEach((row) => { const s = row.dataset.symbol; if (state.weights[s] === to[s]) row._show(from[s] + (to[s] - from[s]) * e); }); if (u < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
   }
@@ -432,12 +520,12 @@
   function addAsset(s) {
     if (state.symbols.includes(s)) { toast(T("{asset} is already in the mix", { asset: s })); return; }
     if (state.symbols.length >= CFG.maxAssets) { toast(T("The mix is full: {max} assets", { max: CFG.maxAssets })); return; }
-    // the new asset gets an equal share, the others make room in proportion
+    rememberMix(); // the new asset gets an equal share, the others make room in proportion
     const share = 100 / (state.symbols.length + 1), total = state.symbols.reduce((a, x) => a + state.weights[x], 0) || 1;
     for (const x of state.symbols) state.weights[x] = state.weights[x] / total * (100 - share);
     state.symbols.push(s); state.weights[s] = share; state.weights = round100(state.weights); markPreset(null); buildWeights(); loadDataset("morph"); toast(T("Added {asset}, {name}", { asset: s, name: assetName(s) }));
   }
-  function removeAsset(s) { state.symbols = state.symbols.filter((x) => x !== s); delete state.weights[s]; if (state.pair && state.pair.includes(s)) state.pair = null; markPreset(null); buildWeights(); loadDataset("morph"); }
+  function removeAsset(s) { rememberMix(); state.symbols = state.symbols.filter((x) => x !== s); delete state.weights[s]; if (state.pair && state.pair.includes(s)) state.pair = null; markPreset(null); buildWeights(); loadDataset("morph"); }
   function changeNode(ch) { return ch === null || ch === undefined ? el("span", { text: "" }) : el("span", { class: "chg " + (ch >= 0 ? "up" : "down"), text: F.signed(ch, 2) }); }
   function buildQuotes() {
     for (const row of $("weights").children) {
@@ -534,7 +622,7 @@
   function applyLoading() { $("hero-sentence").textContent = T("Loading prices…"); }
   function syncControls() {
     $("rebalance").value = state.rebalance; $("rf").value = Math.round(state.rf * 1e4) / 100; $("var-level").value = String(state.level); $("window").value = String(state.window); $("max-weight").value = Math.round(state.cap * 100);
-    $("base-currency").value = state.base || "local"; $("estimator").value = state.estimator; $("log-scale").checked = state.log;
+    $("base-currency").value = state.base || "local"; $("estimator").value = state.estimator; $("log-scale").checked = state.log; $("mc-amount").value = state.amount; $("mc-years").value = String(state.mc.years); $("mc-monthly").value = state.mc.monthly;
   }
   function renderMethodology() {
     const box = $("methodology-list"), groups = {}; box.textContent = "";
@@ -545,9 +633,10 @@
     const on = (id, fn, evt = "change") => $(id).addEventListener(evt, () => fn($(id).value, $(id)));
     for (const b of $("langs").children) b.addEventListener("click", () => setLang(b.dataset.lang));
     $("repo-link").href = CFG.repoUrl;
-    addEventListener("resize", F.debounce(fitStage, 80));
+    addEventListener("resize", F.debounce(() => { if (last) renderSentence(); fitStage(); }, 80));
     $("to-mix").addEventListener("click", () => scrollTo({ top: 0, behavior: F.reducedMotion ? "auto" : "smooth" }));
     new IntersectionObserver((list) => { $("to-mix").hidden = list[list.length - 1].isIntersecting; }).observe($("stage")); // the last entry is the current one
+    new IntersectionObserver((list) => { $("change").classList.toggle("away", list[list.length - 1].intersectionRatio < 0.35); }, { threshold: [0, 0.35, 0.7] }).observe(stage.host); // then it follows the reader
     $("theme-toggle").addEventListener("click", () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; applyTheme(t); F.store.set("pa-theme", t); Kit.refreshAll(); if (last) S.render(state.tab, last, "none"); });
     on("base-currency", (v) => { state.base = v === "local" ? null : v; loadDataset("morph"); });
     on("benchmark", (v) => { state.benchmark = v; if (state.mode === "live") loadDataset("morph"); else compute("morph"); });
@@ -564,6 +653,11 @@
     for (const id of ["start", "end"]) $(id).addEventListener("change", () => { if (!$(id).value || !dataset) return; remember(); state.period = "custom"; state.start = $("start").value; state.end = $("end").value; if (state.start >= state.end) { if (id === "start") state.end = dataset.data.dates[dataset.data.dates.length - 1]; else state.start = dataset.data.dates[0]; } compute("morph"); });
     $("period-back").addEventListener("click", () => { const p = periodHistory.pop(); if (!p) return; Object.assign(state, p); settled = null; compute("morph"); });
     for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => { if (!last) return; const k = b.dataset.preset, n = state.symbols.length; const w = k === "equal_weight" ? Object.fromEntries(state.symbols.map((s) => [s, 1 / n])) : last.report.optimal[k].weights; markPreset(k); setWeights(w, T("Loaded: {name}", { name: b.textContent })); });
+    $("mix-undo").addEventListener("click", undoMix); $("change-undo").addEventListener("click", undoMix); $("change-close").addEventListener("click", endChange);
+    $("weights-fix").addEventListener("click", () => { rememberMix(); glide(state.weights); });
+    stage.host.append($("change")); for (const ev of ["pointerdown", "pointermove", "pointerup", "dblclick"]) $("change").addEventListener(ev, (e) => { e.stopPropagation(); if (ev === "pointermove") stage.setHover(null); });
+    document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !(e.target.matches("input:not([type=range]), textarea, select")) && mixHistory.length) { e.preventDefault(); undoMix(); } });
+    $("guide-growth").addEventListener("click", () => Guide.start("chart-growth", $("guide-growth")));
     $("pin-portfolio").addEventListener("click", () => { state.compare = Object.fromEntries(state.symbols.map((s) => [s, state.weights[s]])); toast(T("Pinned. Change the weights and both mixes stay on the chart.")); loadDataset("morph"); });
     $("unpin-portfolio").addEventListener("click", () => { state.compare = null; loadDataset("morph"); });
     for (const b of document.querySelectorAll("#tabs [role=tab]")) { b.addEventListener("click", () => { showTab(b.dataset.tab); tabsToTop(); }); b.addEventListener("keydown", (e) => { const i = TABS.indexOf(b.dataset.tab), k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key]; if (k === undefined) return; e.preventDefault(); const t = TABS[(k + TABS.length) % TABS.length]; showTab(t); $("tabbtn-" + t).focus(); }); }
@@ -583,7 +677,7 @@
   function printReport() {
     if (!last || screenTheme) return; screenTheme = document.documentElement.dataset.theme;
     if (expanded) expand(expanded.block, expanded.button);
-    applyTheme("light"); document.body.classList.add("printing");
+    Guide.close(); endChange(); applyTheme("light"); document.body.classList.add("printing");
     for (const t of PRINTED) { const n = $("tab-" + t); n.dataset.print = ""; n.hidden = false; S.render(t, last, "none"); }
     Kit.refreshAll(); setTimeout(() => window.print(), 400);
   }
@@ -599,6 +693,7 @@
   /* What the tabs may use. */
   const A = {
     state, charts, infoButton, fillInfo, toast, nav, showDates, setWeights, loadWeights, markPreset, compute, renderStage, assetColor, assetDash, frontier, writeHash, isPriceIndex, addAsset, buildWeights,
+    cash, setAmount, slide, release, rememberMix,
     loadDataset, universe, activeWeights, get dataset() { return dataset; }, get last() { return last; }, rerender: (how) => renderTab(state.tab, how || "morph")
   };
   start();

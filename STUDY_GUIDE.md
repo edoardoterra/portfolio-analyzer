@@ -118,6 +118,10 @@ The **bootstrap** builds future paths by drawing historical daily returns at ran
 
 **The expected return is an input.** A bootstrap silently assumes that the future average equals the past one, and after a good decade that is generous. The `expected_return` option changes the average and nothing else: every daily growth factor is multiplied by `[(1 + g) / (1 + CAGR)]^(1/P)`. The compound growth of the sample becomes exactly `g`; the volatility, the shape of the tails and the order of the days stay the same. Move the slider to see how much the result depends on this one number.
 
+**Monthly deposits** (`monthly_contribution`) arrive at the end of every month: `W_t = W_(t−1) (1 + r_t) + c` on those days. Python computes the same thing without a loop. If `G_t` is the growth of one unit from the start, a deposit made on day `s` is worth `c G_t / G_s` on day `t`, so `W_t = G_t (1 + Σ_(s ≤ t) c / G_s)`, a cumulative sum. The probability of a loss compares the final value with everything paid in, not with the first amount.
+
+**A goal** is a horizontal line, and its probability is the share of paths above it on the last day. The page also says when the middle path crosses it. That is not the average time to reach the goal: a path can touch it and fall back.
+
 ## 12. Live market data (`market.py`, `update-data.yml`)
 
 **Universe.** `portfolio_analyzer/data/universe.json` lists the 158 tracked assets with name, category, quote currency and type, plus the exchange-rate tickers used for conversion and the default portfolio.
@@ -221,10 +225,15 @@ Plain JavaScript, no libraries and no build step: what is in `docs/` is what the
   - **Two layers.** The lines are on one canvas and the crosshair on another above it, so pointing at a chart never redraws thousands of points.
   - **Morph.** When the data changes, the new and the old series are resampled on the same grid and the chart moves from one to the other, axes included. When there is nothing to start from, it is *revealed* from left to right.
   - **Measuring and zoom.** A drag selects two dates and asks the section what happened between them (`measure`). Ctrl + wheel and pinch call `onGesture` with a factor and an anchor, and the app turns them into a new period.
-  - **Linked hover.** Charts with dates share the day under the pointer.
+  - **Linked hover.** Charts with dates share the day under the pointer, and pointing at an asset in the list lights up its line everywhere.
+  - **Handles.** A line, a dot or a bar with `grip` can be taken with the pointer; the chart turns pixels into values and calls the section's `onDrag`. While a handle moves the scale stands still, otherwise the axis would run away from the pointer.
   - **End labels** are placed next to the end of each line and pushed apart when they would overlap.
   - **Keyboard.** A chart takes the focus; the arrows move the crosshair and a live region reads the values to screen readers.
 - `app.js`: state, controls, search, period history, languages, the link (`#p=SPY:40,TLT:30&b=ACWI&c=EUR…`), the PDF report. `sections.js`: one function for each tab, which runs only when the tab is open.
+- `guide.js`: the guided readings. Each chart has a function that returns its steps, written from the marks on screen: a sentence with the current numbers, the point it talks about and the marks that stay lit. When the chart changes, the steps are written again.
+- **Words first.** `say()` in `sections.js` writes the sentence above each chart from the same numbers the chart draws, so the two cannot disagree. Italian needs one extra rule: the article changes with the number or date that follows (*il 21,5%*, *l'11,5%*, *lo 0,5%*), and `i18n.js` takes care of it.
+- **Sliders that add up.** A slider remembers the weights of the others when it is taken and shares what is left in those proportions. Going to 100% and back therefore changes nothing, which would not be true if every step started from the previous one.
+- **Before and now.** Every change of the mix first stores the old one (`rememberMix`). The old mix is simulated on the same dates as the new, so the comparison and the dotted line stay correct even when a new asset shortens the history.
 - **Speed.** While a slider or the timeline is moving, `compute` runs in *light* mode: what is on screen, once per frame, without the optimizers. When the movement ends, everything else follows. The full analysis of four assets over ten years took 17 ms in the test environment.
 - **Languages** (`i18n.js`). The English text is the key: `T("Worst fall")` returns the text in the current language. Numbers and dates follow (decimal comma, month names). A new language is one file in `js/lang/`, and the test says which texts are missing.
 - **Color.** Assets take the eight colors of a palette checked for color blindness on both backgrounds, always in the same order; from the ninth on, lines are dashed. The portfolio is always the text color, and the blue-violet accent is only for things you can operate.

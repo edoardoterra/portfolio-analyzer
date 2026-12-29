@@ -41,6 +41,7 @@ def main() -> int:
             article = page.locator("article", has=page.locator(ARTICLE[name]))
             article.scroll_into_view_if_needed()
             page.evaluate("document.querySelector('#tabs').style.position = 'static'")
+            page.add_style_tag(content=".to-mix { display: none !important; }")
             article.screenshot(path=ASSETS / f"{name}.png")
         # the picture shown when the link is shared, 1200 x 630
         page.set_viewport_size({"width": 1200, "height": 630})

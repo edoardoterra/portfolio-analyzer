@@ -98,7 +98,26 @@ def test_calendar_and_expected_return_match():
     paths = simulation.bootstrap_paths(rp, 1, n_paths=3, block=len(rp), periods_per_year=len(rp), expected_return=0.05)
     assert paths[0, -1] == pytest.approx(1.05, rel=1e-12)
     assert js["sorted_ok"]
+    # the last column is the last day
+    assert js["years"][-1] == 2 and js["bands"]["50"][-1] == pytest.approx(js["median"], rel=1e-12)
     assert js["bands"]["5"][-1] < js["median"] < js["bands"]["95"][-1]
+
+
+def test_monthly_deposits_match():
+    """With a constant return every resampled path is the same, so both languages must agree to the last digit."""
+    r = [0.0004] * 252
+    js = run_js("deposits", returns=r, monthly=0.02)
+    path = simulation.bootstrap_paths(pd.Series(r), 1, n_paths=1, block=252, monthly_contribution=0.02)[0]
+    assert js["path"] == pytest.approx([1.0, *path[-252:]], rel=1e-12)
+    assert js["invested"][-1] == pytest.approx(1.24, rel=1e-12)
+    # By hand: 12 deposits, each growing from its own month end.
+    ends = [d for d in range(1, 253) if d * 12 // 252 > (d - 1) * 12 // 252]
+    assert len(ends) == 12
+    assert path[-1] == pytest.approx(1.0004**252 + sum(0.02 * 1.0004 ** (252 - d) for d in ends), rel=1e-12)
+    assert simulation.fan(path[None, :], invested=1.24)["prob_loss"] == 0.0
+    # Twelve deposits a year, whatever the number of trading days.
+    for ppy in (251.17, 252, 260.7, 365.25):
+        assert simulation.month_ends(int(round(10 * ppy)), ppy).sum() == 120
 
 
 @pytest.mark.parametrize("seed", range(6))

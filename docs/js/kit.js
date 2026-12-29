@@ -14,6 +14,7 @@
  * How a chart is used
  *   Hover or touch: values, on every linked chart at the same date.
  *   Drag: measure what happened between two dates, then zoom there.
+ *   Drag a handle: lines, bars and dots with a handle change the question or the portfolio.
  *   Ctrl or Cmd + wheel, pinch: zoom. Sideways wheel, Shift + drag: move in time.
  *   Keyboard: arrows move the cursor, + and - zoom, 0 resets.
  */
@@ -86,7 +87,7 @@
       host.append(this.base, this.over, this.tip, this.live, this.empty, this.loader);
       host.tabIndex = 0; host.setAttribute("role", "group");
       this.frame = 0; this.t = 1; this.anim = null;
-      new ResizeObserver(() => { if (this.spec && host.clientWidth) { this.anim = null; this.prev = null; this.build(); this.paint(1); this.paintOver(); } }).observe(host);
+      new ResizeObserver(() => { if (this.spec && host.clientWidth) { this.anim = null; this.prev = null; this.build(); this.paint(1); this.paintOver(); if (this.onMove) this.onMove(); } }).observe(host);
       plots.add(this);
     }
     css(name) { return F.cssVar(this.host, name); }
@@ -104,7 +105,7 @@
       this.host.classList.toggle("loading", on); this.host.setAttribute("aria-busy", String(on));
     }
     message(text) { this.empty.textContent = text || ""; this.empty.hidden = !text; }
-    clear(text) { this.loading(false); this.spec = null; this.prev = null; this.geo = null; this.anim = null; this.sizeCanvas(this.base); this.sizeCanvas(this.over); this.tip.hidden = true; this.message(text); if (this.opts.legend) this.opts.legend.textContent = ""; }
+    clear(text) { this.loading(false); this.spec = null; this.prev = null; this.geo = null; this.anim = null; this.sizeCanvas(this.base); this.sizeCanvas(this.over); this.tip.hidden = true; this.message(text); if (this.onMove) this.onMove(); if (this.opts.legend) this.opts.legend.textContent = ""; }
     /* how: "reveal" (new data), "morph" (same data, new numbers) or "none" (while dragging). */
     update(spec, how = "morph") {
       this.message(""); this.loading(false);
@@ -118,6 +119,7 @@
       else if (how === "reveal" || !had || !this.prev) this.anim = { kind: "reveal", start: now(), dur: spec.revealMs || REVEAL };
       else this.anim = { kind: "morph", start: now(), dur: MORPH };
       this.loop();
+      if (this.onMove) this.onMove(); // the guided reading follows its chart
     }
     loop() {
       cancelAnimationFrame(this.frame);
@@ -132,7 +134,9 @@
       step();
     }
     refresh() { if (this.spec && this.host.clientWidth) { this.anim = null; this.prev = null; this.build(); this.buildLegend(); this.paint(1); this.paintOver(); } }
-    markAlpha(m) { return this.focusId && this.focusId !== m.id && m.name ? 0.16 : 1; }
+    markAlpha(m) { return this.spot ? (this.spot.ids && !this.spot.ids.includes(m.id) ? 0.13 : 1) : this.focusId && this.focusId !== m.id && m.name && !(this.linked && m.lead) ? 0.16 : 1; }
+    /* Light up one mark, here and on every other chart that has it. */
+    focus(id) { const has = id && this.spec && this.spec.marks.some((m) => m.id === id); if (!this.geo || this.anim || this.focusId === (has ? id : null)) return; this.focusId = has ? id : null; this.linked = has; this.paint(1); } // the portfolio stays lit
     buildLegend() {
       const box = this.opts.legend;
       if (!box) return;
@@ -144,7 +148,7 @@
         const sw = el("i", { class: "sw " + (m.swatch || (m.type === "line" ? (m.dash ? "dash" : "line") : m.type === "dots" || m.type === "point" ? "dot" : "box")), style: "--c:" + this.color(m.color) + (m.opacity && m.opacity < 0.5 ? ";opacity:" + Math.min(1, m.opacity * 2.6) : "") });
         box.append(el("button", { type: "button", class: "chip", "aria-pressed": String(!off), title: T(off ? "Show {name}" : "Hide {name}", { name: m.name }),
           onclick: () => { if (off) this.hidden.delete(m.id); else this.hidden.add(m.id); this.focusId = null; this.update(this.spec, "morph"); },
-          onpointerenter: (e) => { if (e.pointerType === "mouse" && !off) { this.focusId = m.id; this.paint(1); } },
+          onpointerenter: (e) => { if (e.pointerType === "mouse" && !off) { this.focusId = m.id; this.linked = false; this.paint(1); } },
           onpointerleave: () => { if (this.focusId) { this.focusId = null; this.paint(1); } } }, [sw, m.name]));
       }
     }
@@ -240,6 +244,7 @@
       const y = this.spec.y;
       if (this.view) return [this.view.y0, this.view.y1];
       if (y.domain) return y.domain;
+      if (this.spec.fixedY && this.geo) return [this.geo.y0, this.geo.y1]; // the scale stands still under the pointer
       let lo = Infinity, hi = -Infinity;
       const see = (v) => { if (isNum(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } };
       for (const m of marks) {
@@ -306,13 +311,14 @@
       else yt(g.yticks, g, null, 1);
       ctx.textBaseline = "top"; let lastX = -1e9;
       for (const k of g.xticks) {
-        const w = ctx.measureText(k.label).width / 2;
-        if (k.px - w < g.L - 14 || k.px + w > g.W || k.px - w < lastX + 8) continue;
+        const w = ctx.measureText(k.label).width / 2, tx = Math.min(k.px, g.W - w); // the last label stays inside the chart
+        if (k.px - w < g.L - 14 || k.px > g.R + 1 || tx - w < lastX + 8) continue;
         ctx.strokeStyle = axis; ctx.beginPath(); ctx.moveTo(Math.round(k.px) + 0.5, g.B); ctx.lineTo(Math.round(k.px) + 0.5, g.B + 4); ctx.stroke();
-        ctx.fillStyle = k.strong ? this.css("--ink") : ink2; ctx.textAlign = "center"; ctx.fillText(k.label, k.px, g.B + 8); lastX = k.px + w;
+        ctx.fillStyle = k.strong ? this.css("--ink") : ink2; ctx.textAlign = "center"; ctx.fillText(k.label, tx, g.B + 8); lastX = tx + w;
       }
       ctx.strokeStyle = axis; ctx.beginPath(); ctx.moveTo(g.L, g.B + 0.5); ctx.lineTo(g.R, g.B + 0.5); ctx.stroke();
       if (s.x && s.x.title) { ctx.fillStyle = ink3; ctx.textAlign = "center"; ctx.fillText(s.x.title, (g.L + g.R) / 2, g.B + 26); }
+      for (const r of s.regions || []) this.paintRegion(ctx, r, g, reveal, true); // the words go above the grid
       // marks, clipped to the plot (and to the revealed part)
       ctx.save(); ctx.beginPath(); ctx.rect(g.L - 7, g.T - 7, (g.R - g.L + 14) * reveal, g.B - g.T + 13); ctx.clip();
       const over = (s.hlines || []).filter((h) => h.over);
@@ -328,23 +334,29 @@
       if (reveal < 1) this.paintLead(ctx, g, reveal);
       if (morph >= 1) this.prevMarks = order.slice();
     }
-    paintRegion(ctx, r, g, reveal) {
+    paintRegion(ctx, r, g, reveal, words) {
       const i0 = r.i0 !== undefined ? r.i0 : this.indexOf(r.from, 1), i1 = r.i1 !== undefined ? r.i1 : this.indexOf(r.to, -1);
       if (i0 === null || i1 === null || i1 <= i0) return;
       const xa = Math.max(g.L, g.x(i0)), xb = Math.min(g.x(i1), lerp(g.L, g.R, reveal));
       if (xb <= xa) return;
       const c = this.color(r.color || "--down");
-      ctx.fillStyle = F.alpha(c, 0.1); ctx.fillRect(xa, g.T, xb - xa, g.B - g.T);
-      ctx.fillStyle = F.alpha(c, 0.75); ctx.fillRect(xa, g.T, xb - xa, 2);
+      if (!words) { ctx.fillStyle = F.alpha(c, 0.1); ctx.fillRect(xa, g.T, xb - xa, g.B - g.T);
+      ctx.fillStyle = F.alpha(c, 0.75); ctx.fillRect(xa, g.T, xb - xa, 2); return; }
       if (r.label) {
         ctx.font = "600 12px " + FONT; ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = this.css("--ink");
         const w = ctx.measureText(r.label).width, x = xa + 6 + w < g.R ? xa + 6 : Math.max(g.L, xb - 6 - w);
-        ctx.fillText(r.label, x, g.T + 8);
+        ctx.lineWidth = 5; ctx.lineJoin = "round"; ctx.strokeStyle = this.css("--surface"); ctx.strokeText(r.label, x, g.T + 8); ctx.fillText(r.label, x, g.T + 8);
       }
     }
     paintHline(ctx, h, g) {
       const y = g.y(h.value); if (y < g.T || y > g.B) return;
-      ctx.strokeStyle = this.color(h.color || "--ink-2"); ctx.lineWidth = 1.25; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(g.L, y); ctx.lineTo(g.R, y); ctx.stroke(); ctx.setLineDash([]);
+      const c = this.color(h.color || "--ink-2");
+      ctx.strokeStyle = c; ctx.lineWidth = h.grip ? 2 : 1.25; ctx.setLineDash(h.grip ? [] : [6, 4]); ctx.beginPath(); ctx.moveTo(g.L, y); ctx.lineTo(g.R, y); ctx.stroke(); ctx.setLineDash([]);
+      if (h.grip) { // the handle, with the label next to it
+        const x = (g.L + g.R) / 2; ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(x - 15, y - 6, 30, 12, 6); ctx.fill(); ctx.strokeStyle = this.css("--surface"); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x - 6, y - 1.75); ctx.lineTo(x + 6, y - 1.75); ctx.moveTo(x - 6, y + 1.75); ctx.lineTo(x + 6, y + 1.75); ctx.stroke();
+        if (h.label) { ctx.font = "600 12px " + FONT; const w = ctx.measureText(h.label).width + 16, up = y - 30 > g.T ? y - 27 : y + 7; ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(g.L + 8, up, w, 20, 4); ctx.fill(); ctx.fillStyle = this.css("--surface"); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(h.label, g.L + 16, up + 10.5); }
+        return;
+      }
       if (h.label) { ctx.font = "12px " + FONT; ctx.textAlign = "left"; ctx.textBaseline = "bottom"; ctx.lineWidth = 4; ctx.lineJoin = "round"; ctx.strokeStyle = this.css("--surface"); ctx.strokeText(h.label, g.L + 6, y - 3); ctx.fillStyle = this.css("--ink-2"); ctx.fillText(h.label, g.L + 6, y - 3); }
     }
     paintVline(ctx, v, g, reveal) {
@@ -393,6 +405,7 @@
         m.data.forEach((d, i) => {
           let [x, y] = gm.p[i]; if (same) { x = lerp(pm.p[i][0], x, morph); y = lerp(pm.p[i][1], y, morph); }
           if (m.small) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); return; }
+          if (m.grip) { ctx.fillStyle = F.alpha(c, 0.22); ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 6.2832); ctx.fill(); ctx.fillStyle = surf; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); ctx.strokeStyle = c; ctx.lineWidth = 3.5; ctx.stroke(); return; }
           if (m.ring) { ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.stroke(); return; }
           this.shape(ctx, m.shape, x, y, r + 2); ctx.fillStyle = surf; ctx.fill();
           this.shape(ctx, m.shape, x, y, r); if (m.hollow) { ctx.fillStyle = surf; ctx.fill(); ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.stroke(); } else { ctx.fillStyle = c; ctx.fill(); }
@@ -527,13 +540,22 @@
     }
 
     // .......................................................... interactions
+    /* What can be taken with the pointer at x, y: a vertical line, a horizontal one or a dot. */
+    gripAt(x, y) {
+      const g = this.geo, s = this.spec, ink = (v) => ({ cursor: "ew-resize", drop: v.onDrop, drag: (px) => v.onDrag(clamp(g.xInv(px), g.x0, g.x1)) });
+      const v = (s.vlines || []).find((q) => q.grip && Math.abs(g.x(q.value) - x) < 12); if (v) return ink(v);
+      for (const m of this.visible()) if (m.grip) { const p = g.marks.get(m.id).p[0]; if (p && Math.hypot(p[0] - x, p[1] - y) < 20) return { cursor: "grab", drop: m.onDrop, drag: (px, py) => m.onDrag(this.geo.xInv(px), this.geo.yInv(py)) }; }
+      const l = (s.hlines || []).find((q) => q.grip && x > g.L && x < g.R && Math.abs(g.y(q.value) - y) < 11); if (l) return { cursor: "ns-resize", drop: l.onDrop, drag: (_, py) => l.onDrag(this.geo.yInv(clamp(py, this.geo.T, this.geo.B))) };
+      return null;
+    }
     bind() {
       const h = this.host, on = (n, f, o) => h.addEventListener(n, f, o);
       on("pointerdown", (e) => {
         if (!this.geo || e.button || this.card.contains(e.target)) return;
         const [x, y] = this.localXY(e); this.pointers.set(e.pointerId, [x, y]); this.closeCard();
         if (this.pointers.size === 2) { const p = [...this.pointers.values()]; this.pinch = { d: Math.abs(p[0][0] - p[1][0]) || 1, c: (p[0][0] + p[1][0]) / 2 }; this.drag = null; this.sel = null; return; }
-        const g = this.geo, s = this.spec, grip = (s.vlines || []).find((v) => v.grip && Math.abs(g.x(v.value) - x) < 12);
+        const grip = this.gripAt(x, y);
+        if (this.spot) { if (e.pointerType === "touch" && !grip) { this.pointers.delete(e.pointerId); return; } this.onUse(); } // using the chart ends its explanation
         this.drag = { x, y, moved: false, touch: e.pointerType === "touch", pan: e.shiftKey, last: x, lastY: y, grip };
         if (!this.drag.touch || grip) h.setPointerCapture(e.pointerId);
       });
@@ -545,27 +567,28 @@
           const p = [...this.pointers.values()], dist = Math.abs(p[0][0] - p[1][0]) || 1, c = (p[0][0] + p[1][0]) / 2;
           this.gesture(this.pinch.d / dist, (c - g.L) / (g.R - g.L), (this.pinch.c - c) / (g.R - g.L)); this.pinch = { d: dist, c }; return;
         }
-        if (d && d.grip) { d.moved = true; d.grip.onDrag(clamp(g.xInv(x), g.x0, g.x1)); return; }
+        if (d && d.grip) { d.moved = true; this.setHover(null); d.grip.drag(x, y); return; }
         if (d && !d.touch) {
           if (Math.abs(x - d.x) > 5 || Math.abs(y - d.y) > 5) d.moved = true;
           if (d.moved && (d.pan || s.pan2d)) { if (s.pan2d) this.pan2d(d.lastX2 === undefined ? x - d.x : x - d.last, y - d.lastY); else this.gesture(1, 0.5, (d.last - x) / (g.R - g.L)); d.last = x; d.lastY = y; d.lastX2 = 1; this.setHover(null); return; }
           if (d.moved && s.dates && s.measure) { const a = clamp(Math.round(g.xInv(d.x)), 0, g.x1), b = clamp(Math.round(g.xInv(x)), 0, g.x1); this.sel = [a, b]; this.hover = null; this.paintOver(); if (a !== b) this.showTip(s.measure(Math.min(a, b), Math.max(a, b)), x, y); return; }
         }
-        const grip = (s.vlines || []).some((v) => v.grip && Math.abs(g.x(v.value) - x) < 12), hit = this.probeAt(x, y);
-        h.style.cursor = grip ? "ew-resize" : hit && hit.datum && s.onClick ? "pointer" : s.dates && s.measure ? "crosshair" : "";
+        if (this.spot) return;
+        const grip = this.gripAt(x, y), hit = this.probeAt(x, y);
+        h.style.cursor = grip ? grip.cursor : hit && hit.datum && s.onClick ? "pointer" : s.dates && s.measure ? "crosshair" : "";
         if (hit || this.hover) this.setHover(hit);
       });
       const end = (e) => {
         this.pointers.delete(e.pointerId); if (this.pointers.size < 2 && this.pinch) { this.pinch = null; if (this.spec && this.spec.onGestureEnd) this.spec.onGestureEnd(); }
         const d = this.drag; this.drag = null;
         if (!d || !this.geo) return;
-        if (d.grip && d.grip.onDrop) { d.grip.onDrop(); return; }
+        if (d.grip) { if (d.grip.drop && d.moved) d.grip.drop(); return; }
         if (d.pan && d.moved && this.spec.onGestureEnd) this.spec.onGestureEnd();
         if (this.sel) { if (this.sel[0] !== this.sel[1]) this.openCard(); else { this.sel = null; this.paintOver(); } return; }
         if (!d.moved && e.type === "pointerup" && this.spec.onClick) { const [x, y] = this.localXY(e), hit = this.probeAt(x, y); if (hit && (hit.datum || hit.i !== undefined)) this.spec.onClick(hit); }
       };
       on("pointerup", end); on("pointercancel", end);
-      on("pointerleave", (e) => { if (!this.drag && !this.card.contains(e.relatedTarget)) this.setHover(null); });
+      on("pointerleave", (e) => { if (!this.drag && !this.spot && !this.card.contains(e.relatedTarget)) this.setHover(null); });
       on("dblclick", (e) => { if (this.card.contains(e.target)) return; this.closeCard(); if (this.spec && this.spec.onReset) this.spec.onReset(); else if (this.view) { this.view = null; this.update(this.spec); } });
       on("wheel", (e) => {
         if (!this.geo || !this.spec) return;
@@ -608,11 +631,25 @@
       this.card.style.left = clamp(mid - w / 2, 0, Math.max(0, g.W - w)) + "px"; this.card.style.top = clamp(g.T + 28, 0, Math.max(0, g.H - h)) + "px";
     }
     closeCard() { if (!this.card.hidden || this.sel) { this.card.hidden = true; this.sel = null; this.paintOver(); } }
+    /* Pixels of a point named by the guided reading: { i, mark }, { x, y }, { x } or { y }. */
+    locate(t) {
+      const g = this.geo; if (t.px) return t.px;
+      if (t.i !== undefined) { const m = this.spec.marks.find((q) => q.id === t.mark), v = m && m.y ? m.y[t.i] : null; return [clamp(g.x(t.i), g.L, g.R), isNum(v) ? clamp(g.y(v), g.T, g.B) : g.T + 40]; }
+      return [t.x === undefined ? (g.L + g.R) / 2 : clamp(g.x(t.x), g.L, g.R), t.y === undefined ? (g.T + g.B) / 2 : clamp(g.y(t.y), g.T, g.B)];
+    }
+    /* Shows the drag that measures two dates. */
+    demoMeasure() {
+      const s = this.spec, n = s.dates ? s.dates.length - 1 : 0; if (!n || !s.measure) return;
+      const a = Math.round(n * 0.3), b = Math.round(n * 0.62), t0 = now(), step = () => {
+        if (!this.spot || !this.spot.demo) { this.sel = null; this.paintOver(); return; }
+        const t = F.reducedMotion ? 1 : clamp((now() - t0) / 1100, 0, 1); this.sel = [a, Math.round(lerp(a, b, easeInOut(t)))]; this.paintOver(); if (t < 1) requestAnimationFrame(step);
+      }; step();
+    }
     // free zoom and pan (scatter)
     box() { const g = this.geo; return this.view || { x0: g.x0, x1: g.x1, y0: g.y0, y1: g.y1 }; }
     zoom2d(k, px, py) { const g = this.geo, v = this.box(), x = g.xInv(px), y = g.yInv(py); this.setView({ x0: x - (x - v.x0) * k, x1: x + (v.x1 - x) * k, y0: y - (y - v.y0) * k, y1: y + (v.y1 - y) * k }); }
     pan2d(dx, dy) { const g = this.geo, v = this.box(), ux = dx / (g.R - g.L) * (v.x1 - v.x0), uy = dy / (g.B - g.T) * (v.y1 - v.y0); this.setView({ x0: v.x0 - ux, x1: v.x1 - ux, y0: v.y0 + uy, y1: v.y1 + uy }); }
-    setView(v) { this.view = v; this.setHover(null); this.anim = null; this.prev = null; this.build(); this.paint(1); this.paintOver(); if (this.spec.onView) this.spec.onView(true); }
+    setView(v) { this.view = v; this.setHover(null); this.anim = null; this.prev = null; this.build(); this.paint(1); this.paintOver(); if (this.onMove) this.onMove(); if (this.spec.onView) this.spec.onView(true); }
     resetView() { this.view = null; if (this.spec) { this.update(this.spec, "morph"); if (this.spec.onView) this.spec.onView(false); } }
   }
 
@@ -620,13 +657,20 @@
   class Rows extends Base {
     constructor(host, opts) {
       super(host, opts); this.at = -1;
-      const move = (e) => { if (!this.geo) return; const [x, y] = this.localXY(e), i = Math.floor((y - this.geo.T) / this.geo.rh), ok = i >= 0 && i < this.spec.rows.length; this.at = ok ? i : -1; host.style.cursor = ok && this.spec.onClick ? "pointer" : ""; this.paintOver(); this.showTip(ok && this.spec.tip ? this.spec.tip(i) : null, x, y); };
+      // Bars with a handle: spec.drag = { mark, onDrag(row, value), onDrop(row) }.
+      const near = (x, y) => { const d = this.spec && this.spec.drag, g = this.geo; if (!d || !g || this.hidden.has(d.mark)) return -1; const i = Math.floor((y - g.T) / g.rh), m = g.marks.get(d.mark); return i >= 0 && i < this.spec.rows.length && Math.abs(m.values[i] - x) < 13 ? i : -1; };
+      host.addEventListener("pointerdown", (e) => { if (!this.geo || e.button) return; const [x, y] = this.localXY(e), i = near(x, y); if (i < 0) return; if (this.spot) this.onUse(); this.held = { i, lo: this.geo.lo, hi: this.geo.hi, moved: false }; this.at = i; this.showTip(null); host.setPointerCapture(e.pointerId); e.preventDefault(); });
+      const drop = () => { const h = this.held; if (!h) return; this.held = null; if (h.moved) this.spec.drag.onDrop(h.i); };
+      host.addEventListener("pointerup", drop); host.addEventListener("pointercancel", drop);
+      const move = (e) => { if (!this.geo || this.spot) return; if (this.held) { const g = this.geo, h = this.held, px = this.localXY(e)[0]; h.moved = true; this.spec.drag.onDrag(h.i, clamp(h.lo + (px - g.L) / (g.R - g.L) * (h.hi - h.lo), 0, 1)); return; } const [x, y] = this.localXY(e), i = Math.floor((y - this.geo.T) / this.geo.rh), ok = i >= 0 && i < this.spec.rows.length; this.at = ok ? i : -1; host.style.cursor = near(x, y) >= 0 ? "ew-resize" : ok && this.spec.onClick ? "pointer" : ""; this.paintOver(); this.showTip(ok && this.spec.tip ? this.spec.tip(i) : null, x, y); };
       host.addEventListener("pointermove", move);
-      host.addEventListener("pointerleave", () => { this.at = -1; this.paintOver(); this.showTip(null); });
+      host.addEventListener("pointerleave", () => { if (this.held || this.spot) return; this.at = -1; this.paintOver(); this.showTip(null); });
       host.addEventListener("click", () => { if (this.at >= 0 && this.spec.onClick) this.spec.onClick(this.at); });
       host.addEventListener("keydown", (e) => {
         if (!this.geo || e.target !== host) return; const n = this.spec.rows.length;
-        if (e.key === "ArrowDown") this.at = Math.min(n - 1, this.at + 1); else if (e.key === "ArrowUp") this.at = Math.max(0, this.at - 1); else if (e.key === "Enter" && this.at >= 0 && this.spec.onClick) this.spec.onClick(this.at); else return;
+        if (e.key === "ArrowDown") this.at = Math.min(n - 1, this.at + 1); else if (e.key === "ArrowUp") this.at = Math.max(0, this.at - 1); else if (e.key === "Enter" && this.at >= 0 && this.spec.onClick) this.spec.onClick(this.at);
+        else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && this.at >= 0 && this.spec.drag) { const d = this.spec.drag, m = this.spec.marks.find((q) => q.id === d.mark); d.onDrag(this.at, clamp(m.values[this.at] + (e.key === "ArrowRight" ? 0.01 : -0.01), 0, 1)); d.onDrop(this.at); }
+        else return;
         e.preventDefault(); this.paintOver();
         if (this.spec.tip && this.at >= 0) { const t = this.spec.tip(this.at); this.showTip(t, this.geo.R / 2, this.geo.T + this.geo.rh * (this.at + 0.5)); this.live.textContent = t.title + ": " + t.rows.map((r) => r.name + " " + r.value).join(", "); }
       });
@@ -645,6 +689,7 @@
       if (!(hi > lo)) { hi = lo + 1; }
       const pad = (hi - lo) * 0.06; if (lo < 0 || s.x.zero === false) lo -= pad; if (hi > 0 || s.x.zero === false) hi += pad;
       if (s.x.max !== undefined) hi = Math.min(hi, s.x.max);
+      if (this.held) { lo = this.held.lo; hi = this.held.hi; } // the scale stands still under the pointer
       g.x = (v) => g.L + (v - lo) / (hi - lo) * (g.R - g.L); g.lo = lo; g.hi = hi; g.zero = g.x(clamp(0, lo, hi));
       const tk = niceTicks(lo, hi, Math.max(2, Math.floor((g.R - g.L) / 110))), st = tk.length > 1 ? tk[1] - tk[0] : 1;
       g.ticks = tk.map((v) => ({ v, label: s.x.format(v, st) }));
@@ -671,6 +716,7 @@
           if (m.type === "bar") {
             const x = X(m, "values"); if (x === null) continue; const q = bars.indexOf(m), y = mid - (bars.length * (bh + 2) - 2) / 2 + q * (bh + 2), pos = x >= g.zero;
             ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(Math.min(x, g.zero), y, Math.max(1.5, Math.abs(x - g.zero)), bh, pos ? [0, 4, 4, 0] : [4, 0, 0, 4]); ctx.fill(); if (q === 0) end = x;
+            if (s.drag && s.drag.mark === m.id) { ctx.globalAlpha = this.markAlpha(m); ctx.fillStyle = surf; ctx.beginPath(); ctx.roundRect(x - 5, y - 3, 10, bh + 6, 5); ctx.fill(); ctx.fillStyle = ink; ctx.beginPath(); ctx.roundRect(x - 3, y - 1, 6, bh + 2, 3); ctx.fill(); }
           } else if (m.type === "interval") {
             const xa = X(m, "lo"), xb = X(m, "hi"); if (xa === null) continue; ctx.fillStyle = F.alpha(c, 0.3); ctx.beginPath(); ctx.roundRect(xa, mid - 5, Math.max(2, xb - xa), 10, 5); ctx.fill();
           } else if (m.type === "link") {
@@ -685,8 +731,11 @@
       });
       for (const v of s.vlines || []) { const x = g.x(v.value); ctx.strokeStyle = ink2; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(x, g.T); ctx.lineTo(x, g.B); ctx.stroke(); ctx.setLineDash([]); }
     }
+    locate(t) { const g = this.geo, m = t.mark && g.marks.get(t.mark), v = m && (m.values || m.hi)[t.row]; return [isNum(v) ? v : (g.L + g.R) / 2, g.T + g.rh * (t.row + (g.stack ? 0.66 : 0.5))]; }
+    focus(id) { const i = id && this.spec ? this.spec.rows.findIndex((r) => "a:" + r.key === id) : -1; if (this.geo && this.at !== i) { this.at = i; this.paintOver(); } }
     paintOver() {
       const ctx = this.sizeCanvas(this.over), g = this.geo; if (!g || !this.spec) return;
+      if (this.spot) { if (this.spot.row !== undefined) { ctx.fillStyle = F.alpha(this.css("--accent"), 0.16); ctx.beginPath(); ctx.roundRect(0, g.T + g.rh * this.spot.row, g.W, g.rh, 4); ctx.fill(); } return; }
       const row = (i, a) => { ctx.fillStyle = F.alpha(this.css("--accent"), a); ctx.beginPath(); ctx.roundRect(0, g.T + g.rh * i, g.W, g.rh, 4); ctx.fill(); };
       if (this.spec.selected >= 0) row(this.spec.selected, 0.13);
       if (this.at >= 0 && this.at !== this.spec.selected) row(this.at, 0.07);
@@ -790,5 +839,6 @@
     ctx.beginPath(); values.forEach((v, i) => ctx[i ? "lineTo" : "moveTo"](1 + i * (w - 2) / (values.length - 1), y(v))); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.stroke();
   }
 
-  window.PAKit = { Plot, Rows, Timeline, spark, niceTicks, dateTicks, refreshAll() { for (const p of plots) p.refresh(); } };
+  window.PAKit = { Plot, Rows, Timeline, spark, niceTicks, dateTicks, refreshAll() { for (const p of plots) p.refresh(); },
+    focus(id) { for (const p of plots) if (p.focus && p.host.clientWidth) p.focus(id); } };
 })();
