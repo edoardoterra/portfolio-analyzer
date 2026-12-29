@@ -143,7 +143,8 @@ def test_no_button_is_cut(new_page, server, lang, width):
     page = new_page(width=width, height=666)
     open_dashboard(page, server, MIX + f"&l={lang}")
     for group in ["#stage-view", "#period-presets"]:
-        assert page.evaluate("g => { const n = document.querySelector(g); return n.scrollWidth - n.clientWidth; }", group) <= 0, group
+        cut = page.evaluate("g => { const n = document.querySelector(g); return n.scrollWidth - n.clientWidth; }", group)
+        assert cut <= 0, group
     assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
 
 
