@@ -1,6 +1,8 @@
 import io
 import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -54,6 +56,12 @@ def test_load_errors(text, message):
 
 
 # ------------------------------------------------------------------ metrics
+
+
+def test_the_dashboard_files_are_stamped():
+    """A changed style or script must have a new address, or browsers may mix two versions of the page."""
+    result = subprocess.run([sys.executable, str(ROOT / "scripts" / "stamp_assets.py"), "--check"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout
 
 
 def test_drawdown_episodes_known_path():

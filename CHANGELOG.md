@@ -13,6 +13,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 - Text on colored cells always has a contrast of at least 4.5 to 1; clearer names for screen readers.
 
 ### Engineering
+- Styles and scripts carry a stamp of their content, so an update reaches every browser at once.
 - GitHub Actions on their current versions.
 
 ## [2.0.0] - 2026-12-29

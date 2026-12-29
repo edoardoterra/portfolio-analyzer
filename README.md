@@ -142,7 +142,7 @@ docs/                    the dashboard, served by GitHub Pages
   js/kit.js              canvas charts: animation, measuring, zoom, timeline, keyboard
   js/live.js  app.js  sections.js  format.js  info.js
   js/i18n.js  js/lang/   English, Italian, French
-scripts/                 data updater, ticker requests, sample data
+scripts/                 data updater, ticker requests, sample data, pictures, file stamps
 tests/                   unit, parity, language and browser tests
 ```
 

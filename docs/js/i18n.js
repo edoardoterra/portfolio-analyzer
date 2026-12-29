@@ -10,6 +10,7 @@
  */
 (function () {
   "use strict";
+  const STAMP = (document.currentScript && document.currentScript.src.split("?")[1]) || ""; // see scripts/stamp_assets.py
   const LANGS = { en: "en-US", it: "it-IT", fr: "fr-FR" };
   const MONTHS = {
     en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
@@ -34,7 +35,7 @@
     if (packs[code]) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const s = document.createElement("script");
-      s.src = "js/lang/" + code + ".js";
+      s.src = "js/lang/" + code + ".js" + (STAMP ? "?" + STAMP : "");
       s.onload = () => { packs[code] = window.PA_LANG[code]; resolve(); };
       s.onerror = () => reject(new Error("Could not load " + s.src));
       document.head.append(s);
