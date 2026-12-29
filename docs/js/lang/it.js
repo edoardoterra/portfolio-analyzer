@@ -27,7 +27,7 @@ window.PA_LANG.it = {
     "It beat {bench} by {diff} points a year.": "Ha battuto {bench} di {diff} punti l'anno.", "It trailed {bench} by {diff} points a year.": "Ha reso {diff} punti l'anno in meno di {bench}.",
     "It beat {bench} by {diff} points.": "Ha battuto {bench} di {diff} punti.", "It trailed {bench} by {diff} points.": "Ha reso {diff} punti in meno di {bench}.",
     "{n} daily returns": "{n} rendimenti giornalieri", "history starts with {asset} in {month}": "lo storico parte con {asset}, {month}", "{bench} leaves out dividends": "{bench} non comprende i dividendi",
-    "1 day": "1 giorno", "{n} days": "{n} giorni", "{n} months": "{n} mesi", "{n} years": "{n} anni", "1 year": "1 anno", "n/a": "n.d.",
+    "1 day": "1 giorno", "{n} days": "{n} giorni", "{n} months": "{n} mesi", "{n} years": "{n} anni", "{n}y": "{n} a", "1 year": "1 anno", "n/a": "n.d.",
     "Worst fall {fall}": "Calo peggiore {fall}", "Portfolio": "Portafoglio", "Pinned": "Fissato", "Value of the portfolio over time": "Valore del portafoglio nel tempo",
     "a year": "l'anno", "worst fall inside": "calo peggiore nel tratto", "{start} to {end}, {span}": "dal {start} al {end}, {span}", "a new high": "nuovo massimo", "{fall} from the peak": "{fall} dal massimo",
     "Weight of {asset}": "Peso di {asset}", "Weight of {asset}, percent": "Peso di {asset}, percentuale", "Remove {asset}": "Togli {asset}", "The mix is full: {max} assets": "Il mix è pieno: {max} titoli",

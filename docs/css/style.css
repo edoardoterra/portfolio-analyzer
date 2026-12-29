@@ -194,7 +194,7 @@ input[type="range"] { accent-color: var(--accent); }
 .tools { display: inline-flex; }
 .legend { display: flex; flex-wrap: wrap; gap: .1rem .25rem; margin: .4rem 0 .2rem -.45rem; }
 .legend:empty { display: none; }
-.toggle .short { display: none; }
+.short { display: none; }
 .gesture-hint { position: absolute; left: 50%; bottom: 2.6rem; transform: translateX(-50%); z-index: 3; width: max-content; max-width: calc(100% - 2rem); padding: .45rem .9rem; border-radius: 6px; background: var(--ink); color: var(--surface); font-size: .8125rem; font-weight: 500; pointer-events: none; box-shadow: var(--shadow); animation: hint-in .5s cubic-bezier(.2, .8, .2, 1); }
 @keyframes hint-in { from { opacity: 0; transform: translate(-50%, .6rem); } }
 .to-mix { position: fixed; right: max(1rem, var(--page)); bottom: 1.1rem; z-index: 15; background: var(--ink); color: var(--surface); border-color: var(--ink); box-shadow: var(--shadow); }
@@ -385,7 +385,8 @@ body.has-expanded { overflow: hidden; }
 }
 @media (min-width: 901px) and (max-width: 1180px) {
   .stage .segmented button { font-size: .75rem; padding: 0 .55rem; }
-  .stage .toggle .long { display: none; } .stage .toggle .short { display: inline; }
+  .stage .long { display: none; } .stage .short { display: inline; }
+  .chartblock:not(.expanded) .toggle { display: none !important; } /* the log scale stays in full screen */
   .stage .chart-tools { gap: .3rem .4rem; flex-wrap: nowrap; }
   .stage .chart-head { flex-wrap: nowrap; gap: .4rem; }
   .stage .chart-head .segmented { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -393,7 +394,7 @@ body.has-expanded { overflow: hidden; }
   .stage .chart-tools .iconbtn { width: 1.75rem; }
   .stage .date-field span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .stage .period-bar { flex-wrap: nowrap; gap: .4rem; }
-  .stage .period-bar .segmented button { padding: 0 .3rem; }
+  .stage .period-bar .segmented button { padding: 0 .6rem; }
   .stage .date-field input { width: 6.9rem; font-size: .75rem; padding: 0 .25rem; }
   .stage .date-field input::-webkit-calendar-picker-indicator { margin-left: 0; }
 }

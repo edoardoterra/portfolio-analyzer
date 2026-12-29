@@ -137,6 +137,16 @@ def test_a_click_on_a_tab_shows_its_chart(new_page, server, width, height):
     assert page.is_hidden("#to-mix")
 
 
+@pytest.mark.parametrize("lang", ["en", "it", "fr"])
+@pytest.mark.parametrize("width", [902, 1000, 1185, 1366])
+def test_no_button_is_cut(new_page, server, lang, width):
+    page = new_page(width=width, height=666)
+    open_dashboard(page, server, MIX + f"&l={lang}")
+    for group in ["#stage-view", "#period-presets"]:
+        assert page.evaluate("g => { const n = document.querySelector(g); return n.scrollWidth - n.clientWidth; }", group) <= 0, group
+    assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+
+
 def test_examples(page, server):
     open_dashboard(page, server, MIX)
     page.click("#examples summary")

@@ -524,7 +524,7 @@
   function applyTheme(t) { document.documentElement.dataset.theme = t; document.querySelector('meta[name="theme-color"]').content = "#0c1a2e"; }
   function translated() { // after a language change
     for (const b of $("langs").children) b.setAttribute("aria-pressed", String(b.dataset.lang === I.lang()));
-    I.applyStatic(); for (const b of document.querySelectorAll("[data-years]")) { const n = +b.dataset.years; b.textContent = n === 1 ? T("1 year") : T("{n} years", { n }); }
+    I.applyStatic(); for (const b of document.querySelectorAll("[data-years]")) { const n = +b.dataset.years; const text = n === 1 ? T("1 year") : T("{n} years", { n }); b.setAttribute("aria-label", text); b.replaceChildren(el("span", { class: "long", text }), el("span", { class: "short", text: T("{n}y", { n }) })); }
     fillInfo(); renderMethodology(); closePopover(); if (noticeKey) $("notice").textContent = T(noticeKey); S.translated();
   }
   function setLang(code) {
