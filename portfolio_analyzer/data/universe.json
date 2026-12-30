@@ -765,7 +765,7 @@
    "type": "etf"
   },
   {
-   "symbol": "CNDX.MI",
+   "symbol": "CSNDX.MI",
    "name": "iShares Nasdaq 100 UCITS ETF (Milan)",
    "category": "European ETFs",
    "currency": "EUR",
@@ -2153,13 +2153,6 @@
   {
    "symbol": "PST.MI",
    "name": "Poste Italiane",
-   "category": "Italian stocks",
-   "currency": "EUR",
-   "type": "stock"
-  },
-  {
-   "symbol": "REC.MI",
-   "name": "Recordati",
    "category": "Italian stocks",
    "currency": "EUR",
    "type": "stock"

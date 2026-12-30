@@ -128,7 +128,7 @@ The **bootstrap** builds future paths by drawing historical daily returns at ran
 
 ## 12. Live market data (`market.py`, `update-data.yml`)
 
-**Universe.** `portfolio_analyzer/data/universe.json` lists the 158 tracked assets with name, category, quote currency and type, plus the exchange-rate tickers used for conversion and the default portfolio.
+**Universe.** `portfolio_analyzer/data/universe.json` lists the 335 tracked assets with name, category, quote currency and type, plus the exchange-rate tickers used for conversion and the default portfolio.
 
 **How often.** The workflow asks for a run every half hour in trading hours. GitHub does not promise to start scheduled runs on time, and drops many of them when it is busy: over 25 runs of the first version, scheduled every 30 minutes all day, the average distance was 6 hours and the longest 11. So nothing in the interface promises more than "several times a day", and the page always shows how old its prices are.
 
@@ -267,7 +267,7 @@ Plain JavaScript, no libraries and no build step: what is in `docs/` is what the
 7. Add transaction costs to `portfolio.simulate`: a cost proportional to turnover `Σ|w_target − w_drifted|` on each rebalancing date.
 8. Switch the covariance from Ledoit-Wolf to sample on the Optimize tab with 12 assets and one year of data. Which weights change most, and what does δ say?
 9. In the dashboard, build the same portfolio in USD and in EUR. Which metrics change, and why does correlation with a US benchmark move?
-10. Spread the daily history refresh over several runs in `market.update` (for example at most 40 assets per run), so the source never sees 158 history downloads at once.
+10. Spread the daily history refresh over several runs in `market.update` (for example at most 40 assets per run), so the source never sees 335 history downloads at once.
 11. Set the backtest lookback to 1 year and then 3 years. Which rule is most sensitive to it, and why?
 12. Build a portfolio of SPY and TLT and open the Stress tests tab: in which scenario did bonds fail to protect, and what was different about it?
 13. On the Risk tab, switch the VaR level to 99%. Which models move from green to yellow? Relate it to fat tails (excess kurtosis on the All metrics tab).

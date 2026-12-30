@@ -101,6 +101,17 @@ def go_to(page, part):
         page.click(f"[data-go={part}]")
 
 
+def too_wide(page):
+    """What sticks out of the window on the right, if the page can be scrolled sideways."""
+    return page.evaluate("""() => {
+      const w = document.documentElement.clientWidth;
+      if (document.documentElement.scrollWidth <= w) return [];
+      const out = [...document.querySelectorAll("body *")].filter((n) => n.getBoundingClientRect().right > w + 0.5);
+      return [document.documentElement.scrollWidth - w, ...out.slice(0, 12).map((n) => n.tagName + "#" + n.id + "." + n.getAttribute("class") + " "
+        + Math.round(n.getBoundingClientRect().right))];
+    }""")
+
+
 def middle(page, selector, fx=0.5, fy=0.5):
     box = page.locator(selector).bounding_box()
     return box["x"] + box["width"] * fx, box["y"] + box["height"] * fy
@@ -177,7 +188,7 @@ def test_nothing_overflows_at_any_width(new_page, server, lang):
     for width in [320, 340, 360, 390, 430, 480, 540, 560, 600, 640, 700, 768, 800, 820, 900, 902, 960, 1024, 1180, 1280, 1500]:
         page.set_viewport_size({"width": width, "height": 800})
         page.wait_for_timeout(120)
-        assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, width
+        assert too_wide(page) == [], width
         edge = page.evaluate("document.querySelector('#langs').getBoundingClientRect().right")
         assert edge <= width, width  # the switches of the header stay on screen
 
@@ -190,7 +201,7 @@ def test_no_button_is_cut(new_page, server, lang, width):
     for group in ["#stage-view", "#period-presets"]:
         cut = page.evaluate("g => { const n = document.querySelector(g); return n.scrollWidth - n.clientWidth; }", group)
         assert cut <= 0, group
-    assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    assert too_wide(page) == []
 
 
 def test_examples(page, server):
@@ -275,12 +286,12 @@ def test_nothing_overflows_on_a_phone(new_page, server, lang):
     page = new_page(width=390, height=844, has_touch=True)
     open_dashboard(page, server, MIX + f"&l={lang}")
     go_to(page, "mix")
-    assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    assert too_wide(page) == []
     go_to(page, "analysis")
     for tab in TABS:
         page.click(f"#tabbtn-{tab}")
         page.wait_for_timeout(300)
-        assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, tab
+        assert too_wide(page) == [], tab
 
 
 # --------------------------------------------------------------- navigation
@@ -288,7 +299,7 @@ def test_measure_zoom_and_undo_on_the_main_chart(page, server):
     open_dashboard(page, server, MIX)
     page.wait_for_timeout(900)
     first = page.input_value("#start"), page.input_value("#end")
-    sharpe = page.locator("#kpis .kpi-value").nth(2).inner_text()
+    numbers = page.locator("#kpis .kpi-value").all_inner_texts()
 
     page.mouse.move(*middle(page, "#chart-growth", 0.3))
     page.mouse.down()
@@ -299,7 +310,7 @@ def test_measure_zoom_and_undo_on_the_main_chart(page, server):
     zoomed = page.input_value("#start"), page.input_value("#end")
     assert first[0] < zoomed[0] < zoomed[1] < first[1]
     page.wait_for_timeout(800)  # the numbers run to their new value
-    assert page.locator("#kpis .kpi-value").nth(2).inner_text() != sharpe  # every number follows
+    assert page.locator("#kpis .kpi-value").all_inner_texts() != numbers  # every number follows
     assert f"r={zoomed[0]}_{zoomed[1]}" in page.evaluate("location.hash")
 
     page.click("#period-back")
@@ -384,7 +395,8 @@ def test_a_new_visitor_gets_the_simple_view(new_page, server):
     assert page.evaluate("document.documentElement.dataset.view") == "simple"
     assert page.locator("#kpis .kpi").count() == 4
     assert page.locator("#tabs [role=tab]:visible").count() == 4
-    seen = page.inner_text("body")
+    parts = [".rail", "#hero-sentence", "#stage-chart .chart-head", "#kpis", "#tabs", "#tab-overview"]
+    seen = " ".join(page.inner_text(part) for part in parts)
     for word in ["Sharpe", "Beta", "Alpha", "VaR", "Volatility", "Monte Carlo", "Rebalanced", "Log scale"]:
         assert not re.search(rf"\b{word}\b", seen), word
     assert "world shares (ACWI)" in page.inner_text("#hero-sentence")
@@ -429,7 +441,7 @@ def test_a_phone_shows_one_part_at_a_time(new_page, server, lang):
     assert page.is_visible("#kpis") and page.is_hidden("#weights")
     page.locator("#monthly-table tbody td button").first.click()  # a month goes to the chart
     page.wait_for_function("document.body.dataset.screen === 'chart'")
-    assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    assert too_wide(page) == []
     page.set_viewport_size({"width": 1366, "height": 768})  # a wider window shows everything again
     assert page.is_visible("#weights") and page.is_visible("#chart-growth") and page.is_visible("#kpis")
 

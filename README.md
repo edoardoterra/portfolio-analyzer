@@ -47,7 +47,7 @@ Every chart can show its numbers as a table, download them as CSV, save itself a
 
 | Area | Included |
 |---|---|
-| **Data** | 158 assets, plus any Yahoo Finance ticker on request; daily adjusted prices since 2000, quotes refreshed several times a day; automatic checks for suspicious jumps, frozen or stale prices; a window says what is missing and what can be done about it |
+| **Data** | 335 assets, plus any Yahoo Finance ticker on request; daily adjusted prices since 2000, quotes refreshed several times a day; automatic checks for suspicious jumps, frozen or stale prices; a window says what is missing and what can be done about it |
 | **Your plan** | An amount at the start and one every month, on the real history and in the projection; amounts and returns net of inflation, with OECD consumer prices for five currencies |
 | **Return and risk** | CAGR, volatility, the five worst falls with recovery, skewness, kurtosis, Sharpe **with its 95% interval**, Sortino, Calmar, monthly returns |
 | **Tail risk** | Historical, Gaussian and Cornish-Fisher VaR, CVaR; VaR models **tested day by day**: historical, Gaussian, EWMA and GARCH(1,1), with Kupiec and Christoffersen tests and Basel zones |

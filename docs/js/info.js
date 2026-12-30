@@ -213,7 +213,7 @@ window.PA_INFO = {
   },
   live_data: {
     group: "Data", title: "Live data",
-    what: "Prices of about 150 assets are downloaded from Yahoo Finance several times a day by a GitHub workflow and published as files. This page reads them every time it is opened and looks for new ones every 5 minutes while it stays open.",
+    what: "Prices of more than 300 assets are downloaded from Yahoo Finance several times a day by a GitHub workflow and published as files. This page reads them every time it is opened and looks for new ones every 5 minutes while it stays open.",
     formula: "History: daily adjusted closes since 2000, refreshed once a day and checked for suspicious jumps, frozen or stale prices. Quotes: latest price and 5-minute prices of the last session, at every run. Fama-French factors: once a day.",
     read: "These are not real-time prices: the top of the page says how old they are. Use the link button to send someone this exact portfolio and its settings."
   },
