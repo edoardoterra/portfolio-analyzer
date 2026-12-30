@@ -2,6 +2,31 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-30
+
+### Your plan
+- Monthly deposits on the real history, not only in the projection: the headline says what you paid in, what you gained and the return a year on those deposits, and the chart shows the money paid in.
+- **In today's money** takes inflation out of the amounts and of the return, with consumer prices from the OECD for dollars, euros, pounds, Swiss francs and yen.
+
+### Missing data is always said
+- A window opens when a ticker has no data. It proposes the closest matches, links to the request that adds it for free, and offers to use a file instead. It also covers links and broker files with unknown tickers, downloads that fail (try again, or go on without that asset), assets that stopped trading, and currencies without a single inflation.
+- The search no longer adds an asset that only looks like the ticker typed: `BA` used to add Bank of America. It also understands common names, such as Google, and ignores accents.
+- When a young asset shortens the history, the period says it.
+- The dot next to the age of the prices turns amber when the markets are open and the prices are more than an hour old. Before, it stayed green.
+
+### Charts
+- Changing period is a continuous zoom: the dates travel, on the chart and on the timeline together.
+- The portfolio stands out from the other lines, with its value in a filled label. What comes after the day under the pointer steps back, and the value is written on the axis.
+- New entrances: axes, lines, then names; bars that land, the cloud of the frontier that opens from its centre, simulated futures one after the other, tables of colours cell by cell. Charts below the window wait to be seen.
+- The cloud of random mixes is coloured by return per unit of risk. Pointing at a stacked chart lights up one asset.
+
+### Dashboard
+- **Refresh data** at the top looks for new prices at once and says how it went.
+- The header no longer runs off the screen between 560 and 780 pixels, or on very small phones.
+
+### Package
+- New modules `plan` (`plan.plan`, `plan.yearly_return`) and `inflation`, equal in the browser engine.
+
 ## [2.2.0] - 2026-12-29
 
 ### Easier to understand

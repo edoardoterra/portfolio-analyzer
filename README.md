@@ -30,10 +30,12 @@ The period on the timeline is the period of every number on the page. Whatever c
 | Understand a chart | Read the sentence above it, then **How to read it**: a guided reading on the real chart |
 | Try another mix | Drag a slider: the others make room, everything is computed again at every step |
 | See what the change did, or take it back | The **Before and now** card on the chart; **Undo** or <kbd>Ctrl</kbd> + <kbd>Z</kbd> |
-| Change the amount | Click the amount in the headline |
+| Change the amount, or add a monthly deposit | **How much you invest**, in the panel on the left, or click the amount in the headline |
+| Take inflation out | **In today's money** |
+| Look for new prices | **Refresh data**, at the top |
 | Load an optimized mix | Click a point on the efficient frontier, or drag the ring along it |
 | Balance the risk | Drag the handles in the risk chart |
-| Ask how likely a goal is | Drag the goal in the projection, with or without monthly deposits |
+| Ask how likely a goal is | Drag the goal in the projection |
 | Go through a crisis | **Relive it**, day by day |
 | Start from a known portfolio | **Examples**: 60/40, permanent, all-weather and others |
 | Compare two mixes | **Pin to compare**, then change the weights |
@@ -45,7 +47,8 @@ Every chart can show its numbers as a table, download them as CSV, save itself a
 
 | Area | Included |
 |---|---|
-| **Data** | 158 assets, plus any Yahoo Finance ticker on request; daily adjusted prices since 2000, quotes refreshed several times a day; automatic checks for suspicious jumps, frozen or stale prices |
+| **Data** | 158 assets, plus any Yahoo Finance ticker on request; daily adjusted prices since 2000, quotes refreshed several times a day; automatic checks for suspicious jumps, frozen or stale prices; a window says what is missing and what can be done about it |
+| **Your plan** | An amount at the start and one every month, on the real history and in the projection; amounts and returns net of inflation, with OECD consumer prices for five currencies |
 | **Return and risk** | CAGR, volatility, the five worst falls with recovery, skewness, kurtosis, Sharpe **with its 95% interval**, Sortino, Calmar, monthly returns |
 | **Tail risk** | Historical, Gaussian and Cornish-Fisher VaR, CVaR; VaR models **tested day by day**: historical, Gaussian, EWMA and GARCH(1,1), with Kupiec and Christoffersen tests and Basel zones |
 | **Benchmark** | Any asset: beta, alpha, tracking error, information ratio, rolling beta |
@@ -78,14 +81,16 @@ Every chart can show its numbers as a table, download them as CSV, save itself a
 ┌──────────────────────────┐      ┌───────────────────────┐      ┌───────────────────────────┐
 │ update-data.yml          │      │ manifest.json         │      │ live.js      load, convert│
 │  quotes, daily history,  │ ───► │  quotes, data checks  │ ───► │              currencies   │
-│  Fama-French factors     │      │ history/<TICKER>.json │      │ engine.js    metrics,     │
-│ request-ticker.yml       │      │ factors/<region>.json │      │ models.js    optimizers,  │
+│  factors, consumer prices│      │ history/<TICKER>.json │      │ engine.js    metrics,     │
+│ request-ticker.yml       │      │ factors, inflation    │      │ models.js    optimizers,  │
 │  adds tickers from issues│      │ custom.json           │      │              backtests    │
 └──────────────────────────┘      └───────────────────────┘      └───────────────────────────┘
 ```
 
-- **Refresh.** The workflow is scheduled every half hour in trading hours, but GitHub starts scheduled runs only when it has capacity: in practice prices are updated several times a day. The age of the prices is always written at the top of the page, which looks for new ones every 5 minutes.
-- **Any ticker.** Search for one that is missing and the page links to an issue form. A workflow checks it on Yahoo Finance, adds it, answers and closes the issue. The issue text is never placed in a shell command.
+- **Refresh.** The workflow is scheduled every half hour in trading hours, but GitHub starts scheduled runs only when it has capacity: in practice prices are updated several times a day. The age of the prices is always written at the top of the page, which looks for new ones every 5 minutes or when **Refresh data** is pressed. The button reads what has been published: it cannot make GitHub download prices sooner. The dot next to the age is green only when the markets are open and the prices are less than an hour old, amber when they are older.
+- **All free.** Prices come from Yahoo Finance, factors from the Kenneth R. French Data Library, consumer prices from the [OECD](https://data-explorer.oecd.org/) (CC BY 4.0). Actions and Pages cost nothing on a public repository.
+- **Any ticker.** Search for one that is missing and a window proposes the closest matches and links to an issue form. A workflow checks it on Yahoo Finance, adds it, answers and closes the issue. The issue text is never placed in a shell command.
+- **Nothing is left out in silence.** A window opens when a ticker has no data, when a link or a file asks for one, when a download fails, when an asset has stopped trading, and when there is no inflation for the currency in use. The period note says when a young asset shortens the history.
 - **Failures are contained.** Assets that cannot be refreshed keep their last data and are marked stale; a total outage never overwrites good data. If fewer than 90% refresh, the workflow opens an issue and closes it when updates work again.
 - **Fallback.** Without live data the page runs on simulated prices, clearly labeled, or on your own CSV.
 
@@ -139,6 +144,7 @@ portfolio_analyzer/      Python package
   covariance.py          sample and Ledoit-Wolf covariance
   backtest.py            walk-forward backtest with costs, bootstrap of the Sharpe ratios
   riskmodels.py          EWMA, GARCH(1,1), VaR forecasts and their tests
+  plan.py  inflation.py  monthly deposits on real history, consumer prices
   stress.py  factors.py  blacklitterman.py  simulation.py
   market.py              universe, downloads, data checks, ticker requests, currencies
   analysis.py  cli.py    one-call report and command line
@@ -147,6 +153,7 @@ docs/                    the dashboard, served by GitHub Pages
   js/models.js           backtest, VaR models, stress tests, factors, Black-Litterman
   js/kit.js              canvas charts: animation, measuring, zoom, timeline, keyboard
   js/guide.js            the guided reading of each chart
+  js/gaps.js             the window that opens when data are missing
   js/live.js  app.js  sections.js  format.js  info.js
   js/i18n.js  js/lang/   English, Italian, French
 scripts/                 data updater, ticker requests, sample data, pictures, file stamps
@@ -166,7 +173,7 @@ ruff check . && mypy        # style and types
 - **Known values and properties:** hand-computed metrics, GARCH parameters recovered from simulated data, the Basel table, factor betas recovered from synthetic returns, a cost-free backtest equal to the plain simulation, Black-Litterman returning the starting weights without views.
 - **Parity:** every metric, optimizer, backtest, VaR test, stress test and regression computed in Python and in Node on the same data.
 - **Languages:** no text without a translation, no translation without a text, the same placeholders in all three.
-- **Browser:** every tab in every language, zoom, timeline, crises, every guided reading, every handle, undo, import, exports, 12 assets, a phone screen; any console error fails the test.
+- **Browser:** every tab in every language, zoom, timeline, crises, every guided reading, every handle, missing data, every width from 320 to 1500 pixels, undo, import, exports, 12 assets, a phone screen; any console error fails the test.
 
 CI runs on Python 3.10 to 3.13.
 
@@ -175,6 +182,7 @@ CI runs on Python 3.10 to 3.13.
 - **Survivorship bias.** The list of assets was written today, from companies and funds that still exist. Backtests on it look better than an investor's real choices would have.
 - **Yahoo Finance is an unofficial source.** Prices can be late, revised or wrong, and its terms allow personal, non-commercial use only.
 - **Indices are price indices.** `^GSPC` and similar leave out dividends, funds and shares include them. Compare with a fund such as SPY or ACWI.
+- **Inflation is the national average** of the currency in use, published about a month late; until the next figure the last one is kept.
 - **Expected returns are past averages,** the least reliable input of every optimizer and of the projection.
 - **Fama-French factors** are in US dollars and about a month late; the regression uses the portfolio in dollars.
 - Markets are compared on their common dates; different closing times lower the measured correlations a little.

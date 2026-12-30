@@ -24,9 +24,9 @@
     });
   }
 
-  /* The manifest changes several times a day; a one-minute cache key keeps it fresh. */
-  function loadManifest() {
-    return getJSON(BASE + "manifest.json?v=" + Math.floor(Date.now() / 60000)).then(function (m) {
+  /* The manifest changes several times a day; a one-minute cache key keeps it fresh, and "now" skips the cache. */
+  function loadManifest(now) {
+    return getJSON(BASE + "manifest.json?v=" + (now ? Date.now() : Math.floor(Date.now() / 60000))).then(function (m) {
       if (!m || !Array.isArray(m.assets)) throw new Error("Malformed manifest");
       manifest = m; bySymbol = {};
       m.assets.forEach(function (a) { bySymbol[a.symbol] = a; });
@@ -78,7 +78,8 @@
       });
     }
     var wanted = all.concat(fxSymbols.filter(function (s) { return all.indexOf(s) === -1; }));
-    return Promise.all(wanted.map(history)).then(function (list) {
+    // a failure says which asset it is about, so the page can offer to go on without it
+    return Promise.all(wanted.map(function (s) { return history(s).catch(function (e) { e.symbol = s; throw e; }); })).then(function (list) {
       var hist = {};
       list.forEach(function (h) { hist[h.symbol] = h; });
       var fx = {};
@@ -132,8 +133,16 @@
     return factorFiles[region];
   }
 
+  /* Consumer prices by currency, from the OECD (refreshed once a day). */
+  var prices = null;
+  function inflation() {
+    if (!prices) prices = getJSON(BASE + "inflation.json?v=" + new Date().toISOString().slice(0, 10)).then(function (d) { if (!d || !d.series) throw new Error("Malformed inflation file"); return d; }).catch(function (e) { prices = null; throw e; });
+    return prices;
+  }
+
   window.PALive = {
     factors: factors,
+    inflation: inflation,
     base: BASE,
     loadManifest: loadManifest,
     buildDataset: buildDataset,

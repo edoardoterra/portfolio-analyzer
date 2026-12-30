@@ -5,6 +5,7 @@
  *   kit.js                interactive charts
  *   sections.js           the tabs below the first screen
  *   guide.js              the explanation of each chart, on the chart
+ *   gaps.js               the window that opens when data are missing
  *   i18n.js, lang/        languages
  *
  * One idea holds the page together: the period on the timeline is the period of
@@ -14,7 +15,7 @@
  */
 (function () {
   "use strict";
-  const E = window.PAEngine, M = window.PAModels, L = window.PALive, F = window.PAF, Kit = window.PAKit, I = window.PAI18n, S = window.PASections, Guide = window.PAGuide, CFG = window.PA_CONFIG;
+  const E = window.PAEngine, M = window.PAModels, L = window.PALive, F = window.PAF, Kit = window.PAKit, I = window.PAI18n, S = window.PASections, Guide = window.PAGuide, Gaps = window.PAGaps, CFG = window.PA_CONFIG;
   const { $, el, icon, pct, num, money, date } = F, T = I.T;
   const TABS = ["overview", "risk", "optimize", "backtest", "stress", "factors", "projection", "holdings", "details"];
   const PERIODS = { "1Y": 1, "3Y": 3, "5Y": 5, "10Y": 10, "20Y": 20, MAX: 0 };
@@ -26,11 +27,13 @@
     period: "10Y", start: null, end: null,
     rebalance: "monthly", rf: 0.02, level: 0.95, window: 126, cap: 1, estimator: "ledoit_wolf",
     view: "growth", log: false, tab: "overview", roll: "vol", pair: null, compare: null,
-    amount: 10000, mc: { years: 10, block: 20, ret: null, seed: 11, monthly: 0, goal: null }, fileName: "",
+    amount: 10000, monthly: 0, real: false, // the plan: at the start, every month, in today's money
+    mc: { years: 10, block: 20, ret: null, seed: 11, goal: null }, fileName: "",
     before: null // the mix before the last change: { symbols, weights }
   };
   const AMOUNT = [1, 1e9];
   const cash = (v) => F.cash(v, dataset ? dataset.base : "");
+  let inflation = null; // consumer prices by currency
   let dataset = null, last = null, version = 0, renderVersion = 0, lastCheck = 0, timeline, stage;
   const rendered = {}, periodHistory = [], frontierCache = { key: "" };
 
@@ -58,7 +61,8 @@
     const total = { amount: b(cash(a)), value: b(cash(a * (1 + p.total_return))), start: date(r.period.start), end: date(r.period.end) };
     switch (key) {
       case "total_return": return I.rich("{amount} on {start} became {value} on {end}.", total);
-      case "cagr": return [...I.rich("{amount} on {start} became {value} on {end}.", total), ...(p.cagr > 0.01 ? [" ", ...I.rich("At this pace the money doubles in about {n} years.", { n: b(num(Math.log(2) / Math.log(1 + p.cagr), 0)) })] : [])];
+      case "cagr": if (last.level) { const l = last.level, up = l[l.length - 1] / l[0] - 1; return [...I.rich("{amount} on {start} became {value} on {end}.", total), " ", ...I.rich("In the meantime prices rose by {p}, so in what money can buy the portfolio made {r} a year.", { p: b(pct(up, 0)), r: b(F.signed(moneyOf(r._series.returns, p).cagr, 1)) })]; }
+        return [...I.rich("{amount} on {start} became {value} on {end}.", total), ...(p.cagr > 0.01 ? [" ", ...I.rich("At this pace the money doubles in about {n} years.", { n: b(num(Math.log(2) / Math.log(1 + p.cagr), 0)) })] : [])];
       case "volatility": return I.rich("If the future were like the past, two years out of three would end between {lo} and {hi}.", { lo: b(F.signed(p.cagr - p.volatility, 0)), hi: b(F.signed(p.cagr + p.volatility, 0)) });
       case "sharpe": return p.sharpe_low > 0 ? I.rich("The whole interval, from {lo} to {hi}, is above zero: the portfolio paid more than cash, and that is hard to explain with luck alone.", { lo: b(num(p.sharpe_low, 1)), hi: b(num(p.sharpe_high, 1)) }) : I.rich("The interval, from {lo} to {hi}, includes zero: this history is too short to tell the result from luck.", { lo: b(num(p.sharpe_low, 1)), hi: b(num(p.sharpe_high, 1)) });
       case "max_drawdown": { const w = E.wealth(r._series.returns), at = (x) => w[Math.max(0, last.data.dates.indexOf(x))] * a; return d.max_drawdown < -0.0005 ? I.rich("The portfolio went from {a} on {peak} to {b} on {trough}.", { a: b(cash(at(d.peak))), b: b(cash(at(d.trough))), peak: date(d.peak), trough: date(d.trough) }) : null; }
@@ -103,7 +107,7 @@
   }
   function fillInfo(root) { for (const s of (root || document).querySelectorAll(".info-slot[data-info]")) { s.textContent = ""; s.append(infoButton(s.dataset.info)); } }
 
-  function toast(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3200); }
+  function toast(text) { const t = $("toast"); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, Math.max(3200, text.length * 65)); }
   function showError(err) { $("data-error").textContent = err ? T(err.message || String(err)) : ""; $("data-error").hidden = !err; }
 
   // ----------------------------------------------------------------- link
@@ -125,7 +129,7 @@
     if (TABS.includes(h.get("t"))) out.tab = h.get("t");
     if (["growth", "drawdown", "relative"].includes(h.get("s"))) out.view = h.get("s");
     if (h.has("cov")) out.estimator = h.get("cov") === "sample" ? "sample" : "ledoit_wolf";
-    n("a", AMOUNT[0], AMOUNT[1], "amount"); n("y", 1, 20, "years"); n("mo", 0, AMOUNT[1], "monthly"); n("g", 1, 1e12, "goal");
+    n("a", AMOUNT[0], AMOUNT[1], "amount"); n("y", 1, 20, "years"); n("mo", 0, AMOUNT[1], "monthly"); if (h.get("i") === "1") out.real = true; n("g", 1, 1e12, "goal");
     if (h.get("l") in I.LANGS) out.lang = h.get("l");
     return out;
   }
@@ -135,7 +139,7 @@
     const w = {}; for (const s of state.symbols) w[s] = state.weights[s];
     let q = `p=${mix(w)}&b=${state.benchmark}&c=${state.base || "local"}&r=${state.period === "custom" ? state.start + "_" + state.end : state.period}&rb=${state.rebalance}&rf=${Math.round(state.rf * 1e4) / 100}` +
       `&v=${Math.round(state.level * 100)}&w=${state.window}&cap=${Math.round(state.cap * 100)}&cov=${state.estimator === "sample" ? "sample" : "lw"}&s=${state.view}&t=${state.tab}`;
-    if (state.amount !== 10000) q += "&a=" + state.amount; if (state.mc.years !== 10) q += "&y=" + state.mc.years; if (state.mc.monthly) q += "&mo=" + state.mc.monthly; if (state.mc.goal) q += "&g=" + state.mc.goal;
+    if (state.amount !== 10000) q += "&a=" + state.amount; if (state.mc.years !== 10) q += "&y=" + state.mc.years; if (state.monthly) q += "&mo=" + state.monthly; if (state.real) q += "&i=1"; if (state.mc.goal) q += "&g=" + state.mc.goal;
     if (state.compare) q += "&cmp=" + mix(state.compare);
     if (location.hash.slice(1) !== q) history.replaceState(null, "", "#" + q);
   }
@@ -147,7 +151,7 @@
     I.set(hs.lang || I.preferred(F.store.get("pa-lang"))).then(() => {
       stage = new Kit.Plot($("chart-growth"), { time: true, legend: $("legend-growth") });
       timeline = new Kit.Timeline($("timeline"), { onInput: (r) => setRange(r, true), onChange: () => settle(), onEvent: (ev) => showDates(ev.start, ev.end) });
-      S.init(A); Guide.init(A); buildTools(); translated(); bindControls();
+      S.init(A); Guide.init(A); Gaps.init(A); buildTools(); translated(); bindControls();
       window.PAApp = { last: () => last, state, stage, charts }; // for tests and the curious
       stage.loading(true);
       L.loadManifest().then((m) => startLive(m, hs)).catch((err) => {
@@ -160,25 +164,28 @@
 
   function startLive(m, hs) {
     state.mode = "live"; lastCheck = Date.now();
+    const lost = []; // what the link asks for and is not on file
+    for (const x of [...Object.keys(hs.weights || {}), ...Object.keys(hs.compare || {}), hs.benchmark || ""]) if (x && !universe().some((a) => a.symbol === x) && !lost.includes(x)) lost.push(x);
     const ok = new Set(universe().map((a) => a.symbol)), keep = (w) => Object.fromEntries(Object.entries(w || {}).filter(([s]) => ok.has(s)));
     let w = keep(hs.weights); if (!Object.keys(w).length) w = keep(m.default_portfolio);
     state.weights = w; state.symbols = Object.keys(w);
     state.benchmark = hs.benchmark !== undefined ? (ok.has(hs.benchmark) ? hs.benchmark : "") : ok.has(m.default_benchmark) ? m.default_benchmark : "";
-    for (const k of ["base", "period", "start", "end", "rebalance", "rf", "level", "window", "cap", "tab", "estimator", "view", "amount"]) if (hs[k] !== undefined) state[k] = hs[k];
-    if ([1, 3, 5, 10, 20].includes(hs.years)) state.mc.years = hs.years; if (hs.monthly) state.mc.monthly = hs.monthly; if (hs.goal) state.mc.goal = hs.goal;
+    for (const k of ["base", "period", "start", "end", "rebalance", "rf", "level", "window", "cap", "tab", "estimator", "view", "amount", "monthly", "real"]) if (hs[k] !== undefined) state[k] = hs[k];
+    if ([1, 3, 5, 10, 20].includes(hs.years)) state.mc.years = hs.years; if (hs.goal) state.mc.goal = hs.goal; if (!state.base) state.real = false;
     const cmp = keep(hs.compare); state.compare = Object.keys(cmp).length ? cmp : null;
     document.body.className = "mode-live"; $("dev-banner").hidden = !m.simulated;
     syncControls(); showTab(state.tab, true); renderStatus(); renderMarkets(); buildBenchmark(); buildWeights(); buildExamples();
-    loadDataset("reveal");
+    loadDataset("reveal").then(() => { if (lost.length) Gaps.fromLink(lost); });
+    L.inflation().then((d) => { inflation = d; if (state.real) planChanged(); }).catch((err) => { console.warn("Inflation unavailable:", err); if (state.real) { setReal(false); Gaps.noInflation(); } });
     setInterval(checkUpdate, CFG.pollMinutes * 60000); setInterval(renderStatus, 60000);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - lastCheck > 60000) checkUpdate(); });
   }
   let noticeKey = "";
-  function startSample(message) { noticeKey = message; $("notice").textContent = T(message); $("notice").hidden = false; useFileData(E.parseCSV(window.PA_SAMPLE_CSV), "", "sample"); }
+  function startSample(message) { noticeKey = message; $("notice").textContent = T(message); $("notice").hidden = false; useFileData(E.parseCSV(window.PA_SAMPLE_CSV), "", "sample"); Gaps.noPrices(); }
   function useFileData(parsed, name, mode) {
     state.mode = mode; state.fileName = name; state.symbols = parsed.assets.slice(); state.weights = {}; for (const a of parsed.assets) state.weights[a] = 100 / parsed.assets.length;
     state.benchmark = ""; state.compare = null; state.before = null; mixHistory.length = 0; state.pair = null; state.period = "MAX"; periodHistory.length = 0;
-    dataset = { data: parsed, benchmarkPrices: null, benchmark: null, currencies: {}, base: null }; version++;
+    state.real = false; dataset = { data: parsed, benchmarkPrices: null, benchmark: null, currencies: {}, base: null }; version++;
     document.body.className = "mode-" + mode; $("markets").hidden = true;
     syncControls(); showTab(state.tab, true); renderStatus(); buildBenchmark(); buildWeights(); compute("reveal");
   }
@@ -190,12 +197,21 @@
       if (v !== version) return;
       if (ds.data.dates.length < 3) throw new Error("These assets have no dates in common.");
       dataset = ds; showError(null); buildQuotes(); compute(how);
-    }).catch((err) => { if (v === version) showError(err); }).then(() => { if (v === version) $("stage").classList.remove("busy"); });
+    }).catch((err) => { if (v !== version) return; if (err.symbol) { console.warn(err); showError(null); Gaps.failed(err.symbol, how); } else showError(err); }).then(() => { if (v === version) $("stage").classList.remove("busy"); });
   }
   function checkUpdate() {
     if (state.mode !== "live") return;
     lastCheck = Date.now(); const before = (L.manifest() || {}).updated_at;
     L.loadManifest().then((m) => { renderStatus(); if (m.updated_at !== before) { renderMarkets(); loadDataset("morph").then(() => toast(T("New prices loaded"))); } }).catch(() => { /* keep the last data */ });
+  }
+  /* The button at the top: the same check, now, and it always says how it went. */
+  function refresh() {
+    const b = $("refresh"); if (b.disabled) return; if (state.mode !== "live") { location.reload(); return; } // on simulated prices: start again
+    b.disabled = true; b.classList.add("turning"); lastCheck = Date.now(); const before = L.manifest().updated_at, pause = new Promise((ok) => setTimeout(ok, 700)); // long enough to be seen
+    Promise.all([L.loadManifest(true), pause]).then(([m]) => {
+      renderStatus(); if (m.updated_at === before) { toast(T("You already have the latest prices, from {ago}. New ones arrive several times a day.", { ago: pricesAge().ago })); return null; }
+      renderMarkets(); return loadDataset("morph").then(() => toast(T("New prices loaded")));
+    }).catch((err) => { console.warn("Refresh:", err); Gaps.noRefresh(pricesAge().ago, refresh); }).then(() => { b.disabled = false; b.classList.remove("turning"); });
   }
 
   // --------------------------------------------------------------- period
@@ -213,7 +229,13 @@
   function setRange([a, b], live) { const d = dataset.data.dates; state.period = "custom"; state.start = d[a]; state.end = d[b]; if (live) liveCompute(); else { remember(); compute("morph"); } }
   function settle() { remember(); compute("none"); }
   function showDates(from, to) { const d = dataset.data.dates; let a = Math.max(0, Math.min(d.length - 1, lowerBound(d, from))), b = lowerBound(d, to); if (b >= d.length || d[b] > to) b--; if (b - a < MIN_DAYS) b = Math.min(d.length - 1, a + MIN_DAYS); setRange([a, b]); $("stage-chart").scrollIntoView({ block: "nearest", behavior: F.reducedMotion ? "auto" : "smooth" }); }
-  function setPeriod(p) { remember(); state.period = p; compute("reveal"); }
+  function setPeriod(p) { remember(); state.period = p; compute("morph"); const g = shortHistory(); if (g) toast(T("{asset} has prices only from {month}", { asset: g.asset, month: F.month(g.from) })); }
+  /* The asset that keeps the analysis from going back as far as asked, if there is one. */
+  function shortHistory(years) {
+    const y = years === undefined ? PERIODS[state.period] : years, fd = dataset && dataset.firstDates; if (!fd || !y) return null;
+    const d = dataset.data.dates, t = new Date(d[d.length - 1] + "T00:00:00Z"); t.setUTCFullYear(t.getUTCFullYear() - y); t.setUTCDate(t.getUTCDate() + 10); const from = d[0];
+    if (from <= t.toISOString().slice(0, 10)) return null; const asset = state.symbols.reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); return asset ? { asset, from: fd[asset] } : null;
+  }
   function gesture(factor, at, shift, from, to) {
     const n = dataset.data.dates.length, d = dataset.data.dates, i0 = from === undefined ? last.range[0] : lowerBound(d, from), i1 = to === undefined ? last.range[1] : lowerBound(d, to), len = i1 - i0;
     const size = Math.round(Math.min(n - 1, Math.max(Math.min(MIN_DAYS, n - 1), len * factor))), anchor = i0 + at * len + shift * len;
@@ -244,6 +266,7 @@
       last = { report, data, range: [i0, i1], cap, full: { returns: sim.returns, dates: sim.dates, P: E.periodsPerYear(full.dates) }, opt: { mu: s.moments.mu, cov: s.optCov }, shrinkage: report.expected.shrinkage,
         benchmarkName: bench, benchmarkSummary: s.benchmarkReturns ? E.summary(s.benchmarkReturns, state.rf, state.level, s.P) : null, compare: null };
       if (state.compare) last.compare = otherMix(state.compare, data, i0, i1);
+      last.level = levelOf(data.dates); last.plan = E.plan(E.wealth(s.returns), data.dates, state.amount, state.monthly, last.level);
       last.before = state.before ? otherMix(state.before.weights, data, i0, i1) : null;
       showError(null); render(how, live);
       if (!live) {
@@ -272,10 +295,30 @@
     const out = { returns: sim.returns, summary: E.summary(sim.returns, state.rf, state.level, last.report._series.P), weights: target, assets: syms }; mixMemo.set(key, out); return out;
   }
 
+  // --------------------------------------------------------------- money
+  /* Consumer prices on each day relative to today's, or null when the page shows the money of each day. */
+  function levelOf(dates) { const s = state.real && inflation && dataset.base && inflation.series[dataset.base]; return s ? E.priceLevel(s, dates) : null; }
+  /* The plan with other returns: its final value, and its rates net of inflation when that is on. */
+  function moneyOf(returns, summary) {
+    const p = E.plan(E.wealth(returns), last.data.dates, state.amount, state.monthly, last.level), n = p.value.length - 1, l = last.level, k = l ? l[0] / l[n] : 1, years = F.daysBetween(last.data.dates[0], last.data.dates[n]) / 365.25;
+    return { value: p.value, final: p.value[n], paid: p.paid[n], total: (1 + summary.total_return) * k - 1, cagr: (1 + summary.cagr) * k ** (1 / years) - 1 };
+  }
+  function setMonthly(v) { v = Math.min(AMOUNT[1], Math.max(0, Number(v) || 0)); state.monthly = v; $("plan-monthly").value = $("mc-monthly").value = v; planChanged(); }
+  function setBase(v) { state.base = v === "local" ? null : v; $("base-currency").value = v; if (state.real && !(inflation && inflation.series[v])) { state.real = false; $("real-money").checked = false; } return loadDataset("morph"); }
+  /* Consumer prices: how much they rose a year, on average over the last ten, in the currency of the page. */
+  function inflationPace() { const s = inflation && dataset.base && inflation.series[dataset.base]; if (!s) return null; const x = s.index, n = Math.min(120, x.length - 1); return (x[x.length - 1] / x[x.length - 1 - n]) ** (12 / n) - 1; }
+  function setReal(on) {
+    if (on && !dataset.base) { $("real-money").checked = false; Gaps.noCurrency(); return; }
+    if (on && !inflation) { $("real-money").checked = false; L.inflation().then((d) => { inflation = d; setReal(true); }).catch(() => Gaps.noInflation()); return; } // a second try, on request
+    if (on && !inflation.series[dataset.base]) { $("real-money").checked = false; Gaps.noInflation(); return; }
+    state.real = on; $("real-money").checked = on; planChanged();
+  }
+  function planChanged() { if (!last) return; last.level = levelOf(last.data.dates); last.plan = E.plan(E.wealth(last.report._series.returns), last.data.dates, state.amount, state.monthly, last.level); render("morph"); fitStage(); writeHash(); }
+
   // -------------------------------------------------------------- render
   function render(how, live) {
     renderVersion++;
-    renderSentence(); renderStage(how); renderChange(); renderTimeline(live); renderKpis(live); markPeriod();
+    renderSentence(); renderStage(how); renderChange(); renderTimeline(live, how); renderKpis(live); markPeriod();
     if (live) S.live(state.tab, last); else if (rendered[state.tab] === undefined) openTab(state.tab); else renderTab(state.tab, how);
   }
   const chartsIn = (tab) => Object.keys(charts).filter((id) => $("tab-" + tab).contains($(id))).map((id) => charts[id]);
@@ -312,28 +355,40 @@
   /* "10.000", "10,000", "10 000 €" and "10000,50" are all numbers. */
   function parseAmount(text) { let t = text.replace(/[^\d.,]/g, ""); const m = t.match(/[.,](\d{1,2})$/); t = m ? t.slice(0, -m[0].length).replace(/[.,]/g, "") + "." + m[1] : t.replace(/[.,]/g, ""); const v = Number(t); return v > 0 ? Math.min(AMOUNT[1], Math.max(AMOUNT[0], v)) : null; }
   function setAmount(v) {
-    if (!(v > 0) || v === state.amount) { $("mc-amount").value = state.amount; return; }
-    state.amount = Math.min(AMOUNT[1], Math.max(AMOUNT[0], v)); $("mc-amount").value = state.amount; if (last) { render("morph"); writeHash(); }
+    if (!(v > 0) || v === state.amount) { $("mc-amount").value = $("plan-amount").value = state.amount; return; }
+    state.amount = Math.min(AMOUNT[1], Math.max(AMOUNT[0], v)); $("mc-amount").value = $("plan-amount").value = state.amount; planChanged();
   }
   function renderSentence(force) {
     const h = $("hero-sentence"); if (!force && h.querySelector("input")) return; // being edited
     const r = last.report, p = r.summary.Portfolio, days = F.daysBetween(r.period.start, r.period.end), short = days < 330, b = (text) => el("b", { text });
     const now = last.range[1] === dataset.data.dates.length - 1, d = r.drawdown;
-    const when = { amount: amountNode(), span: F.span(days), start: date(r.period.start), end: date(r.period.end), value: b(cash(state.amount * (1 + p.total_return))), ret: b(F.signed(short ? p.total_return : p.cagr, 1)) };
-    const lead = now ? (short ? "{amount} invested {span} ago would be worth {value} today: {ret} in total." : "{amount} invested {span} ago would be worth {value} today: {ret} a year.")
-      : (short ? "{amount} invested from {start} to {end} would have become {value}: {ret} in total." : "{amount} invested from {start} to {end} would have become {value}: {ret} a year.");
+    const m = moneyOf(r._series.returns, p), l = last.level, live = !!liveFrame || !!grab, plan = state.monthly > 0;
+    const value = b(cash(m.final));
+    const when = { amount: amountNode(), span: F.span(days), start: date(r.period.start), end: date(r.period.end), value, monthly: b(cash(state.monthly)), today: l ? cash(state.amount / l[0]) : "", ret: b(F.signed(short ? m.total : m.cagr, 1)) };
+    const lead = plan ? (now ? "{amount} invested {span} ago, plus {monthly} every month, would be worth {value} today." : "{amount} invested on {start}, plus {monthly} every month until {end}, would have become {value}.")
+      : l ? (now ? (short ? "{amount} invested {span} ago, or {today} of today's money, would be worth {value} today: {ret} beyond inflation." : "{amount} invested {span} ago, or {today} of today's money, would be worth {value} today: {ret} a year beyond inflation.")
+        : (short ? "{amount} invested from {start} to {end}, or {today} of today's money, would have become {value}: {ret} beyond inflation." : "{amount} invested from {start} to {end}, or {today} of today's money, would have become {value}: {ret} a year beyond inflation."))
+      : now ? (short ? "{amount} invested {span} ago would be worth {value} today: {ret} in total." : "{amount} invested {span} ago would be worth {value} today: {ret} a year.")
+        : (short ? "{amount} invested from {start} to {end} would have become {value}: {ret} in total." : "{amount} invested from {start} to {end} would have become {value}: {ret} a year.");
     const parts = [...I.rich(lead, when), " "];
+    if (plan) { // what was paid in, what the market added, and the rate at which those deposits grew
+      const gain = m.final - m.paid, irr = E.yearlyReturn(last.plan.flows, last.data.dates, m.final), more = { paid: b(cash(m.paid)), gain: b(cash(Math.abs(gain))), ret: b(F.signed(irr, 1)) };
+      parts.push(...I.rich(l ? (gain >= 0 ? "In today's money you paid in {paid} and gained {gain}: {ret} a year." : "In today's money you paid in {paid} and lost {gain}: {ret} a year.") : (gain >= 0 ? "You paid in {paid} and gained {gain}: {ret} a year." : "You paid in {paid} and lost {gain}: {ret} a year."), more), " ");
+    }
     if (d.max_drawdown < -0.0005) parts.push(...I.rich(d.recovery ? "The worst fall was {fall}, recovered in {time}." : "The worst fall was {fall}, not recovered yet.", { fall: b(pct(-d.max_drawdown, 1)), time: d.recovery ? F.span(F.daysBetween(d.trough, d.recovery)) : "" }), " ");
-    if (last.benchmarkSummary) parts.push(...I.rich(now ? "The same money in {bench} would be worth {value}." : "The same money in {bench} would have become {value}.", { bench: last.benchmarkName, value: b(cash(state.amount * (1 + last.benchmarkSummary.total_return))) }));
+    if (last.benchmarkSummary) parts.push(...I.rich(plan ? (now ? "The same plan in {bench} would be worth {value}." : "The same plan in {bench} would have become {value}.") : now ? "The same money in {bench} would be worth {value}." : "The same money in {bench} would have become {value}.", { bench: last.benchmarkName, value: b(cash(moneyOf(r._series.benchmarkReturns, last.benchmarkSummary).final)) }));
     h.textContent = ""; h.append(...parts);
     // the chart below must not jump while a slider moves: the headline can grow, and shrinks again only with a new period or width
-    const place = [innerWidth, r.period.start, r.period.end, I.lang()].join(); if (h._place !== place) { h._place = place; h.style.minHeight = ""; } h.style.minHeight = h.offsetHeight + "px";
+    const place = [innerWidth, r.period.start, r.period.end, I.lang(), plan, !!l].join(); if (h._place !== place) { h._place = place; h.style.minHeight = ""; } h.style.minHeight = h.offsetHeight + "px";
+    value._v = h._value; h._value = m.final; roll(value, m.final, cash, live); // the value counts up to the new one, once the lines are measured
     // the small print next to the period
-    const notes = [T("{n} daily returns", { n: F.count(r.period.observations) })];
-    const fd = dataset.firstDates; if (fd) { const late = state.symbols.reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); if (late && fd[late] > "2000-12-31") notes.push(T("history starts with {asset} in {month}", { asset: late, month: F.month(fd[late]) })); }
+    const notes = [T("{n} daily returns", { n: F.count(r.period.observations) })], cut = shortHistory();
+    if (l) notes.push(T("in today's money, with consumer prices of the OECD to {month}", { month: F.month(inflation.series[dataset.base].last + "-15") }));
+    const fd = dataset.firstDates; if (fd && !cut) { const late = state.symbols.reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); if (late && fd[late] > "2000-12-31") notes.push(T("history starts with {asset} in {month}", { asset: late, month: F.month(fd[late]) })); }
     if (state.benchmark && !last.benchmarkName && fd) notes.push(T("no comparison: {bench} starts in {month}", { bench: state.benchmark, month: F.month(fd[state.benchmark]) }));
     if (last.benchmarkName && isPriceIndex(last.benchmarkName)) notes.push(T("{bench} leaves out dividends", { bench: last.benchmarkName }));
-    $("period-note").textContent = notes.join(", ");
+    const line = $("period-note"); line.textContent = notes.join(", ");
+    if (cut) line.prepend(el("strong", { class: "gap" }, [icon("warn"), T("{years} years are not available: {asset} has prices only from {month}.", { years: PERIODS[state.period], asset: cut.asset, month: F.month(cut.from) })]), " ");
   }
 
   const assetColor = (i) => "--s" + (i % 8 + 1);
@@ -343,18 +398,19 @@
     if (state.view === "relative" && !bench) state.view = "growth";
     $("view-relative").disabled = !bench; $("log-toggle").hidden = state.view !== "growth";
     for (const b of $("stage-view").children) b.setAttribute("aria-pressed", String(b.dataset.view === state.view));
-    const marks = [], P = T("Portfolio"), pin = T("Pinned"), was = last.before, before = T("Before"), k = state.amount, scaled = (arr) => arr.map((v) => v * k), highs = []; let peak = 0;
+    const marks = [], P = T("Portfolio"), pin = T("Pinned"), was = last.before, before = T("Before"), plan = last.plan, level = last.level, scaled = (arr) => E.plan(arr, dates, state.amount, state.monthly, level).value, highs = []; let peak = 0;
     for (const v of w) highs.push(peak = Math.max(peak, v));
     let tipNote = null, y, regions = [], hlines = [];
     if (state.view === "growth") {
-      data.assets.forEach((a, j) => { const p0 = data.prices[0][j]; marks.push({ id: "a:" + a, type: "line", name: a, color: assetColor(j), dash: assetDash(j), width: 1.4, y: data.prices.map((row) => row[j] / p0 * k), tag: data.assets.length <= 6 }); });
-      if (bench && !data.assets.includes(name)) marks.push({ id: "bench", type: "line", name, color: "--ink-3", dash: [6, 4], width: 1.6, y: scaled(E.wealth(bench)), tag: true });
+      data.assets.forEach((a, j) => { const p0 = data.prices[0][j]; marks.push({ id: "a:" + a, type: "line", name: a, color: assetColor(j), dash: assetDash(j), width: 1.5, alpha: 0.92, delay: 0.1 + j * 0.035, y: scaled(data.prices.map((row) => row[j] / p0)), tag: data.assets.length <= 6 }); });
+      if (bench && !data.assets.includes(name)) marks.push({ id: "bench", type: "line", name, color: "--ink-3", dash: [6, 4], width: 1.6, delay: 0.08, y: scaled(E.wealth(bench)), tag: true });
+      if (state.monthly > 0) marks.push({ id: "paid", type: "line", name: T("Paid in"), color: "--accent", width: 1.75, step: true, delay: 0.04, y: plan.paid, tag: true });
       if (last.compare) marks.push({ id: "pin", type: "line", name: pin, color: "--accent", width: 2.2, y: scaled(E.wealth(last.compare.returns)), tag: true });
       if (was) marks.push({ id: "before", type: "line", name: before, color: "--ink-2", dash: [2, 4], width: 2, y: scaled(E.wealth(was.returns)), tag: true });
-      marks.push({ id: "portfolio", type: "line", name: P, color: "--ink", width: 2.75, y: scaled(w), fill: state.log ? undefined : "base", fillAlpha: 0.2, tag: true, lead: true });
+      marks.push({ id: "portfolio", type: "line", name: P, color: "--ink", width: 2.75, y: plan.value, fill: state.log ? undefined : "base", fillAlpha: 0.2, tag: true, lead: true });
       y = { format: (v, step) => F.cashTick(v, step, dataset.base), tip: cash, log: state.log };
       for (const m of marks) m.tagFormat = cash;
-      tipNote = (i) => (w[i] >= highs[i] ? T("Portfolio at a new high") : T("Portfolio {fall} from its peak", { fall: pct(w[i] / highs[i] - 1, 1) }));
+      tipNote = (i) => (state.monthly > 0 ? T(plan.value[i] >= plan.paid[i] ? "{v} more than paid in" : "{v} less than paid in", { v: cash(Math.abs(plan.value[i] - plan.paid[i])) }) : w[i] >= highs[i] ? T("Portfolio at a new high") : T("Portfolio {fall} from its peak", { fall: pct(w[i] / highs[i] - 1, 1) }));
       const d = r.drawdown; if (d.max_drawdown < -0.02) regions = [{ from: d.peak, to: d.trough, color: "--down", label: T("Worst fall {fall}", { fall: pct(d.max_drawdown, 1) }) }];
     } else if (state.view === "drawdown") {
       if (bench) marks.push({ id: "bench", type: "line", name, color: "--ink-3", dash: [6, 4], width: 1.6, y: E.drawdownSeries(bench), tag: true });
@@ -369,24 +425,25 @@
       y = { format: F.pctTick, tip: (v) => F.signed(v, 1), zero: true }; hlines = [{ value: 0, label: name, over: true }]; for (const m of marks) m.tagFormat = (v) => F.signed(v, 1);
     }
     stage.update(Object.assign({
-      label: T("Value of the portfolio over time"), dates, marks, y, regions, hlines, tipNote, measure: measurer(dates, w, bench ? E.wealth(bench) : null, data, name), onPlay: playHud(w, dates), title: $("stage-view").querySelector("[aria-pressed=true]").textContent
+      label: T("Value of the portfolio over time"), kind: [state.view, state.log, !!level, state.monthly > 0].join(), rebased: state.view === "growth", dates, marks, y, regions, hlines, tipNote, measure: measurer(dates, w, bench ? E.wealth(bench) : null, data, name), onPlay: playHud(w, dates, plan), title: $("stage-view").querySelector("[aria-pressed=true]").textContent
     }, nav(dates)), how);
   }
   /* What happened between two dates, for the measuring card. */
   function measurer(dates, w, bw, data, benchName) {
     return (a, b) => {
       let peak = w[a], fall = 0; for (let i = a; i <= b; i++) { peak = Math.max(peak, w[i]); fall = Math.min(fall, w[i] / peak - 1); }
-      const days = F.daysBetween(dates[a], dates[b]), rows = [{ color: "--ink", name: T("Portfolio"), value: F.signed(w[b] / w[a] - 1, 1) }];
-      if (days > 400) rows.push({ name: T("a year"), value: F.signed((w[b] / w[a]) ** (365.25 / days) - 1, 1) });
-      rows.push({ name: T("in money"), value: cash(state.amount * w[a]) + " → " + cash(state.amount * w[b]) }, { name: T("worst fall inside"), value: pct(fall, 1) });
-      if (bw) rows.push({ color: "--ink-3", name: benchName, value: F.signed(bw[b] / bw[a] - 1, 1) });
-      data.assets.slice(0, 8).forEach((s, j) => rows.push({ color: assetColor(j), name: s, value: F.signed(data.prices[b][j] / data.prices[a][j] - 1, 1) }));
+      const l = last.level, k = l ? l[a] / l[b] : 1, v = last.plan.value; // net of inflation when the page is
+      const days = F.daysBetween(dates[a], dates[b]), rows = [{ color: "--ink", name: T("Portfolio"), value: F.signed(w[b] / w[a] * k - 1, 1) }];
+      if (days > 400) rows.push({ name: T("a year"), value: F.signed((w[b] / w[a] * k) ** (365.25 / days) - 1, 1) });
+      rows.push({ name: T("in money"), value: cash(v[a]) + " → " + cash(v[b]) }, { name: T("worst fall inside"), value: pct(fall, 1) });
+      if (bw) rows.push({ color: "--ink-3", name: benchName, value: F.signed(bw[b] / bw[a] * k - 1, 1) });
+      data.assets.slice(0, 8).forEach((s, j) => rows.push({ color: assetColor(j), name: s, value: F.signed(data.prices[b][j] / data.prices[a][j] * k - 1, 1) }));
       return { title: T("{start} to {end}, {span}", { start: date(dates[a]), end: date(dates[b]), span: F.span(days) }), rows };
     };
   }
-  function playHud(w, dates) {
+  function playHud(w, dates, plan) {
     const hud = $("play-hud"); let peak = 1, seen = -1;
-    return (i) => { if (i < seen) { peak = 1; seen = -1; } for (let k = seen + 1; k <= i; k++) peak = Math.max(peak, w[k]); seen = i; hud.textContent = ""; hud.append(F.month(dates[i]), el("b", { text: cash(w[i] * state.amount) }), el("span", { text: w[i] >= peak ? T("a new high") : T("{fall} from the peak", { fall: pct(w[i] / peak - 1, 1) }) })); };
+    return (i) => { if (i < seen) { peak = 1; seen = -1; } for (let k = seen + 1; k <= i; k++) peak = Math.max(peak, w[k]); seen = i; hud.textContent = ""; hud.append(F.month(dates[i]), el("b", { text: cash(plan.value[i]) }), el("span", { text: w[i] >= peak ? T("a new high") : T("{fall} from the peak", { fall: pct(w[i] / peak - 1, 1) }) })); };
   }
   function togglePlay() {
     const b = $("play"), hud = $("play-hud"), idle = () => { hud.hidden = true; b.textContent = ""; b.append(icon("play"), T("Play")); };
@@ -411,28 +468,29 @@
   function endChange() { clearTimeout(changeTimer); if (!state.before) return; state.before = null; if (last) { last.before = null; renderStage("morph"); renderChange(); } }
   function renderChange() {
     const box = $("change"), q = last.before; if (!q) { box.hidden = true; return; }
-    const p = last.report.summary.Portfolio, o = q.summary, short = F.daysBetween(last.report.period.start, last.report.period.end) < 330;
+    const pick = (returns, x) => { const m = moneyOf(returns, x); return Object.assign({}, x, { final: m.final, cagr: m.cagr }); };
+    const p = pick(last.report._series.returns, last.report.summary.Portfolio), o = pick(q.returns, q.summary), short = F.daysBetween(last.report.period.start, last.report.period.end) < 330;
     if (["total_return", "volatility", "max_drawdown"].every((f) => Math.abs(p[f] - o[f]) < 5e-5)) { box.hidden = true; return; }
-    const row = (name, f, show, good) => { const d = (p[f] - o[f]) * good; return el("div", { class: "change-row" }, [el("span", { text: name }), el("s", { text: show(o[f]) }), el("b", { class: d > 5e-5 ? "up" : d < -5e-5 ? "down" : "", text: show(p[f]) })]); };
+    const row = (name, f, show, good) => { const d = (p[f] - o[f]) * good / (f === "final" ? state.amount : 1); return el("div", { class: "change-row" }, [el("span", { text: name }), el("s", { text: show(o[f]) }), el("b", { class: show(o[f]) === show(p[f]) ? "" : d > 0 ? "up" : "down", text: show(p[f]) })]); };
     const list = $("change-rows"); list.textContent = "";
-    list.append(row(T("Final value"), "total_return", (v) => cash(state.amount * (1 + v)), 1), short ? "" : row(T("Return a year"), "cagr", (v) => pct(v, 1), 1), row(T("Volatility"), "volatility", (v) => pct(v, 1), -1), row(T("Worst fall"), "max_drawdown", (v) => pct(v, 1), 1));
+    list.append(row(T("Final value"), "final", cash, 1), short ? "" : row(T("Return a year"), "cagr", (v) => pct(v, 1), 1), row(T("Volatility"), "volatility", (v) => pct(v, 1), -1), row(T("Worst fall"), "max_drawdown", (v) => pct(v, 1), 1));
     box.style.setProperty("--left", (stage.geo ? Math.round(stage.geo.L) + 10 : 60) + "px"); box.classList.toggle("low", state.view === "drawdown"); box.hidden = false;
     clearTimeout(changeTimer); const later = () => { changeTimer = setTimeout(() => { if (box.matches(":hover, :focus-within")) later(); else endChange(); }, 14000); }; later();
   }
 
   let timelineKey = "";
-  function renderTimeline(live) {
+  function renderTimeline(live, how) {
     const f = last.full, key = [dataset.data.dates.length, state.symbols.map((s) => s + state.weights[s]), state.rebalance, dataset.base, I.lang(), version].join("|");
     if (key !== timelineKey) { timelineKey = key; timeline.range = last.range; timeline.setData({ dates: dataset.data.dates, values: E.wealth(f.returns), events: M.SCENARIOS.map((sc) => ({ name: T(sc.name), short: T(sc.short), start: sc.start, end: sc.end })) }); }
-    if (!live || timeline.range !== last.range) timeline.set(last.range);
+    if (!live || timeline.range !== last.range) timeline.set(last.range, !live && how !== "none");
   }
 
   // The eight numbers under the display, each with the benchmark's own.
   function kpiSpecs() {
     const r = last.report, p = r.summary.Portfolio, b = last.benchmarkSummary, short = F.daysBetween(r.period.start, r.period.end) < 330, lv = Math.round(state.level * 100), bench = last.benchmarkName;
-    const vs = (v) => (b ? bench + " " + v : null);
+    const vs = (v) => (b ? bench + " " + v : null), real = !!last.level, own = moneyOf(r._series.returns, p), other = b && moneyOf(r._series.benchmarkReturns, b);
     const list = [
-      short ? ["total_return", T("Total return"), p.total_return, (v) => pct(v), vs(b && pct(b.total_return)), T("Less than a year, so not annualized")] : ["cagr", T("Return a year"), p.cagr, (v) => pct(v), vs(b && pct(b.cagr)), T("Total {ret}", { ret: pct(p.total_return, 1) })],
+      short ? ["total_return", real ? T("Real total return") : T("Total return"), own.total, (v) => pct(v), vs(b && pct(other.total)), T("Less than a year, so not annualized")] : ["cagr", real ? T("Real return a year") : T("Return a year"), own.cagr, (v) => pct(v), vs(b && pct(other.cagr)), T("Total {ret}", { ret: pct(own.total, 1) })],
       ["volatility", T("Volatility"), p.volatility, (v) => pct(v), vs(b && pct(b.volatility)), T("a year")],
       ["sharpe", T("Sharpe ratio"), p.sharpe, (v) => num(v), T("95%: {low} to {high}", { low: num(p.sharpe_low, 1), high: num(p.sharpe_high, 1) }), ""],
       ["max_drawdown", T("Worst fall"), p.max_drawdown, (v) => pct(v), vs(b && pct(b.max_drawdown)), F.month(r.drawdown.trough)],
@@ -451,12 +509,13 @@
   /* Numbers run to their new value. */
   function roll(node, to, fmt, instant) {
     const from = node._v; node._v = to; node._run = (node._run || 0) + 1; const run = node._run;
-    if (instant || F.reducedMotion || from === undefined || !Number.isFinite(from) || !Number.isFinite(to)) { node.textContent = fmt(to); return; }
-    const t0 = performance.now(), step = (t) => { const u = Math.min(1, (t - t0) / 520), e = 1 - (1 - u) ** 3; if (node._run !== run) return; node.textContent = fmt(from + (to - from) * e); if (u < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
+    if (instant || F.reducedMotion || document.hidden || from === undefined || from === to || !Number.isFinite(from) || !Number.isFinite(to)) { node.textContent = fmt(to); return; }
+    node.textContent = fmt(from);
+    const t0 = performance.now(), step = (t) => { const u = Math.max(0, Math.min(1, (t - t0) / 640)), e = 1 - (1 - u) ** 3; if (node._run !== run) return; node.textContent = fmt(from + (to - from) * e); if (u < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
   }
 
   function markPeriod() {
-    for (const b of $("period-presets").children) b.setAttribute("aria-pressed", String(b.dataset.period === state.period));
+    for (const b of $("period-presets").children) { b.setAttribute("aria-pressed", String(b.dataset.period === state.period)); const g = b.dataset.years ? shortHistory(+b.dataset.years) : null; b.classList.toggle("partial", !!g); b.title = g ? T("{asset} has prices only from {month}", { asset: g.asset, month: F.month(g.from) }) : ""; }
     const d = dataset.data.dates, [a, b] = last.range; $("start").value = d[a]; $("end").value = d[b]; for (const id of ["start", "end"]) { $(id).min = d[0]; $(id).max = d[d.length - 1]; }
     $("period-back").disabled = !periodHistory.length;
   }
@@ -523,13 +582,24 @@
     rememberMix(); // the new asset gets an equal share, the others make room in proportion
     const share = 100 / (state.symbols.length + 1), total = state.symbols.reduce((a, x) => a + state.weights[x], 0) || 1;
     for (const x of state.symbols) state.weights[x] = state.weights[x] / total * (100 - share);
-    state.symbols.push(s); state.weights[s] = share; state.weights = round100(state.weights); markPreset(null); buildWeights(); loadDataset("morph"); toast(T("Added {asset}, {name}", { asset: s, name: assetName(s) }));
+    state.symbols.push(s); state.weights[s] = share; state.weights = round100(state.weights); markPreset(null); buildWeights(); toast(T("Added {asset}, {name}", { asset: s, name: assetName(s) }));
+    loadDataset("morph").then(() => { const g = shortHistory(); if (g && g.asset === s) toast(T("{asset} has prices only from {month}: the analysis starts there", { asset: s, month: F.month(g.from) })); });
   }
+  /* The same analysis without an asset whose prices did not arrive, wherever it was used. */
+  function goWithout(s) {
+    if (state.symbols.includes(s)) { state.symbols = state.symbols.filter((x) => x !== s); delete state.weights[s]; if (state.pair && state.pair.includes(s)) state.pair = null; markPreset(null); buildWeights(); }
+    if (state.benchmark === s) state.benchmark = $("benchmark").value = ""; if (state.compare && s in state.compare) state.compare = null; state.before = null;
+    for (let i = mixHistory.length - 1; i >= 0; i--) if (mixHistory[i].symbols.includes(s)) mixHistory.splice(i, 1); $("mix-undo").hidden = !mixHistory.length;
+    return /=X$/.test(s) && state.base ? setBase("local") : loadDataset("morph");
+  }
+  function unpin() { state.compare = null; loadDataset("morph"); }
   function removeAsset(s) { rememberMix(); state.symbols = state.symbols.filter((x) => x !== s); delete state.weights[s]; if (state.pair && state.pair.includes(s)) state.pair = null; markPreset(null); buildWeights(); loadDataset("morph"); }
   function changeNode(ch) { return ch === null || ch === undefined ? el("span", { text: "" }) : el("span", { class: "chg " + (ch >= 0 ? "up" : "down"), text: F.signed(ch, 2) }); }
   function buildQuotes() {
     for (const row of $("weights").children) {
-      const a = L.asset(row.dataset.symbol), q = a && a.quote, cell = row.querySelector(".asset-price"), cv = row.querySelector("canvas"); cell.textContent = "";
+      const a = L.asset(row.dataset.symbol), q = a && a.quote, stuck = row.querySelector(".stuck"), gap = state.mode === "live" && Gaps.old(a); if (stuck) stuck.remove();
+      if (gap) row.querySelector(".asset-name").after(el("button", { type: "button", class: "stuck", "aria-label": T("Old prices"), title: T("Old prices"), onclick: () => Gaps.stale(a) }, [icon("warn")]));
+      const cell = row.querySelector(".asset-price"), cv = row.querySelector("canvas"); cell.textContent = "";
       if (state.mode !== "live" || !q) continue;
       cell.append(money(q.price, a.currency) + " ", changeNode(q.change)); row.title = (a.quality || []).join("\n");
       requestAnimationFrame(() => Kit.spark(cv, q.spark, F.cssVar(row, q.change >= 0 ? "--up" : "--down"), q.prev_close));
@@ -537,23 +607,25 @@
   }
 
   function buildSearch() {
-    const input = $("asset-search"), list = $("search-results"); let active = -1, items = [];
+    const input = $("asset-search"), list = $("search-results"); let active = -1, items = [], sure = true;
     const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; };
-    const mark = (i) => { active = i;[...list.children].forEach((li, k) => { li.setAttribute("aria-selected", String(k === i)); if (k === i) li.scrollIntoView({ block: "nearest" }); }); if (i >= 0) input.setAttribute("aria-activedescendant", "opt-" + i); else input.removeAttribute("aria-activedescendant"); };
+    const mark = (i) => { active = i;[...list.querySelectorAll("[role=option]")].forEach((li, k) => { li.setAttribute("aria-selected", String(k === i)); if (k === i) li.scrollIntoView({ block: "nearest" }); }); if (i >= 0) input.setAttribute("aria-activedescendant", "opt-" + i); else input.removeAttribute("aria-activedescendant"); };
     const pick = (i) => { const a = items[i]; if (!a) return; input.value = ""; close(); addAsset(a.symbol); };
+    const nothing = () => { const raw = input.value.trim(), like = items.slice(0, 3); if (!raw) return; input.value = ""; close(); Gaps.unknown(raw, like); };
+    const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(), text = (a) => fold(a.name + " " + (CFG.also[a.symbol] || "")), kinds = (a) => [fold(a.category), fold(T(a.category))];
+    /* Is what was typed the ticker of an asset on file, or the start of a word of its name? "BA" is Boeing, not Bank of America. */
+    const known = (q) => universe().some((a) => { const s = a.symbol.toLowerCase().replace(/^\^/, ""); return s === q || s.split(/[.=-]/)[0] === q || a.symbol.toLowerCase() === q || (q.length > 2 && [text(a), ...kinds(a)].some((w) => (" " + w.replace(/[(),./]+/g, " ")).includes(" " + q))); });
     const show = () => {
-      const q = input.value.trim().toLowerCase(), all = universe().filter((a) => !state.symbols.includes(a.symbol)); list.textContent = "";
-      const score = (a) => { const s = a.symbol.toLowerCase().replace(/^\^/, ""), n = a.name.toLowerCase(); return !q ? ((L.manifest().featured || []).includes(a.symbol) ? 1 : 9) : s === q ? 0 : s.startsWith(q) ? 1 : n.startsWith(q) ? 2 : n.includes(q) ? 3 : (a.category + " " + T(a.category)).toLowerCase().includes(q) ? 4 : 9; };
+      const q = fold(input.value.trim()), all = universe().filter((a) => !state.symbols.includes(a.symbol)); list.textContent = "";
+      const score = (a) => { const s = a.symbol.toLowerCase().replace(/^\^/, ""), n = text(a); return !q ? ((L.manifest().featured || []).includes(a.symbol) ? 1 : 9) : s === q ? 0 : s.startsWith(q) ? 1 : n.startsWith(q) ? 2 : n.includes(q) ? 3 : kinds(a).some((k) => k.includes(q)) ? 4 : 9; };
       items = all.map((a) => [score(a), a]).filter((x) => x[0] < 9).sort((x, y) => x[0] - y[0]).slice(0, 12).map((x) => x[1]);
-      if (!items.length && q) {
-        const raw = input.value.trim().toUpperCase().slice(0, 15), href = `${CFG.repoUrl}/issues/new?template=ticker-request.yml&title=${encodeURIComponent("[Ticker] " + raw)}&ticker=${encodeURIComponent(raw)}`;
-        list.append(el("li", { class: "empty" }, [T("Not among the {n} assets on file.", { n: all.length }) + " ", el("a", { href, target: "_blank", rel: "noopener", text: T("Ask for {ticker} on GitHub", { ticker: raw }) })]));
-      }
       items.forEach((a, i) => list.append(el("li", { role: "option", id: "opt-" + i, "aria-selected": "false", onmousedown: (e) => { e.preventDefault(); pick(i); } }, [el("span", { class: "opt-main" }, [el("strong", { text: a.symbol + " " }), el("span", { text: a.name })]), el("span", { class: "opt-side" }, [el("small", { text: T(a.category) })])])));
-      list.hidden = !list.children.length; input.setAttribute("aria-expanded", String(!list.hidden)); active = -1;
+      sure = !q || known(q); // otherwise say that there is no such asset, before proposing the ones that look like it
+      if (!sure && (q.length > 1 || !items.length)) list.prepend(el("li", { class: "empty", onmousedown: (e) => { e.preventDefault(); nothing(); } }, [icon("warn"), el("span", { text: T("No data for “{ticker}”", { ticker: input.value.trim() }) }), el("span", { class: "textlink", text: T("What can I do?") })]));
+      list.hidden = !list.children.length; input.setAttribute("aria-expanded", String(!list.hidden)); if (q && sure && items.length) mark(0); else mark(-1);
     };
     input.addEventListener("input", show); input.addEventListener("focus", show); input.addEventListener("blur", () => setTimeout(close, 120));
-    input.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") mark(Math.min(items.length - 1, active + 1)); else if (e.key === "ArrowUp") mark(Math.max(0, active - 1)); else if (e.key === "Enter") pick(Math.max(0, active)); else if (e.key === "Escape") close(); else return; e.preventDefault(); });
+    input.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") mark(Math.min(items.length - 1, active + 1)); else if (e.key === "ArrowUp") mark(Math.max(0, active - 1)); else if (e.key === "Enter") { if (active >= 0) pick(active); else if (sure && items.length && input.value.trim()) pick(0); else nothing(); } else if (e.key === "Escape") close(); else return; e.preventDefault(); });
   }
   function buildBenchmark() {
     const s = $("benchmark"); s.textContent = ""; s.append(el("option", { value: "", text: T("nothing") }));
@@ -563,16 +635,20 @@
   }
 
   // ------------------------------------------------------------ live strip
+  function pricesAge() {
+    const min = Math.round((Date.now() - Date.parse(L.manifest().updated_at)) / 60000);
+    return { min, ago: min < 2 ? T("just now") : min < 60 ? T("{n} min ago", { n: min }) : min < 2880 ? T("{n} h ago", { n: Math.round(min / 60) }) : T("{n} days ago", { n: Math.round(min / 1440) }) };
+  }
   function renderStatus() {
-    const box = $("data-status"), m = L.manifest(); box.textContent = ""; box.className = "status"; let text;
+    const box = $("data-status"), m = L.manifest(); box.textContent = ""; box.className = "status"; let text, brief = "";
     if (state.mode === "live" && m) {
-      const open = m.assets.some((a) => a.quote && a.quote.market_open && a.type !== "crypto" && a.type !== "fx"), min = Math.round((Date.now() - Date.parse(m.updated_at)) / 60000);
-      if (m.simulated) box.classList.add("sim"); else if (open) box.classList.add("open");
-      const ago = min < 2 ? T("just now") : min < 60 ? T("{n} min ago", { n: min }) : min < 2880 ? T("{n} h ago", { n: Math.round(min / 60) }) : T("{n} days ago", { n: Math.round(min / 1440) });
-      text = T(m.simulated ? "Simulated prices" : open ? "Markets open, prices from {ago}" : "Markets closed, prices from {ago}", { ago }); box.title = T("Source: {source}. Updated several times a day; this page looks for new prices every {n} minutes.", { source: m.source, n: CFG.pollMinutes });
+      const open = m.assets.some((a) => a.quote && a.quote.market_open && a.type !== "crypto" && a.type !== "fx"), { min, ago } = pricesAge();
+      const late = open && min > 60; if (m.simulated) box.classList.add("sim"); else if (late) box.classList.add("late"); else if (open) box.classList.add("open"); // green only when the prices are recent too
+      text = T(m.simulated ? "Simulated prices" : late ? "Prices from {ago}, markets open" : open ? "Markets open, prices from {ago}" : "Markets closed, prices from {ago}", { ago }); box.title = T("Source: {source}. Updated several times a day; this page looks for new prices every {n} minutes.", { source: m.source, n: CFG.pollMinutes });
+      brief = T(m.simulated ? "Simulated prices" : "Prices from {ago}", { ago });
     } else text = state.mode === "file" ? T("Your file: {name}", { name: state.fileName }) : state.mode === "sample" ? T("Simulated prices") : T("Loading prices…");
     if (state.mode === "sample") box.classList.add("sim");
-    box.append(el("i"), text);
+    box.append(el("i"), el("span", { class: "long", text }), el("span", { class: "short", text: brief || text })); // the short one is for phones
   }
   function renderMarkets() {
     const m = L.manifest(), box = $("markets"); box.textContent = ""; box.hidden = state.mode !== "live" || !m; if (box.hidden) return;
@@ -592,7 +668,13 @@
     }
   }
   let expanded = null;
-  function expand(block, button) {
+  /* Where the browser can, the page moves from one state to the other instead of jumping. */
+  function smoothly(change, node) {
+    if (!document.startViewTransition || F.reducedMotion || document.hidden) { change(); return; }
+    if (node) node.style.viewTransitionName = "chart"; document.startViewTransition(change).finished.finally(() => { if (node) node.style.viewTransitionName = ""; });
+  }
+  function expand(block, button) { smoothly(() => expandNow(block, button), block); }
+  function expandNow(block, button) {
     if (expanded) { expanded.block.classList.remove("expanded"); document.body.classList.remove("has-expanded"); expanded.button.replaceChildren(icon("expand")); const b = expanded.button, was = expanded.block; expanded = null; b.focus({ preventScroll: true }); if (was === block) return; }
     block.classList.add("expanded"); document.body.classList.add("has-expanded"); button.replaceChildren(icon("close")); expanded = { block, button };
   }
@@ -622,7 +704,7 @@
   function applyLoading() { $("hero-sentence").textContent = T("Loading prices…"); }
   function syncControls() {
     $("rebalance").value = state.rebalance; $("rf").value = Math.round(state.rf * 1e4) / 100; $("var-level").value = String(state.level); $("window").value = String(state.window); $("max-weight").value = Math.round(state.cap * 100);
-    $("base-currency").value = state.base || "local"; $("estimator").value = state.estimator; $("log-scale").checked = state.log; $("mc-amount").value = state.amount; $("mc-years").value = String(state.mc.years); $("mc-monthly").value = state.mc.monthly;
+    $("base-currency").value = state.base || "local"; $("estimator").value = state.estimator; $("log-scale").checked = state.log; $("mc-amount").value = state.amount; $("mc-years").value = String(state.mc.years); $("mc-monthly").value = $("plan-monthly").value = state.monthly; $("plan-amount").value = state.amount; $("real-money").checked = state.real;
   }
   function renderMethodology() {
     const box = $("methodology-list"), groups = {}; box.textContent = "";
@@ -637,8 +719,10 @@
     $("to-mix").addEventListener("click", () => scrollTo({ top: 0, behavior: F.reducedMotion ? "auto" : "smooth" }));
     new IntersectionObserver((list) => { $("to-mix").hidden = list[list.length - 1].isIntersecting; }).observe($("stage")); // the last entry is the current one
     new IntersectionObserver((list) => { $("change").classList.toggle("away", list[list.length - 1].intersectionRatio < 0.35); }, { threshold: [0, 0.35, 0.7] }).observe(stage.host); // then it follows the reader
-    $("theme-toggle").addEventListener("click", () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; applyTheme(t); F.store.set("pa-theme", t); Kit.refreshAll(); if (last) S.render(state.tab, last, "none"); });
-    on("base-currency", (v) => { state.base = v === "local" ? null : v; loadDataset("morph"); });
+    $("theme-toggle").addEventListener("click", () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; F.store.set("pa-theme", t); smoothly(() => { applyTheme(t); Kit.refreshAll(); if (last) S.render(state.tab, last, "none"); }); });
+    on("base-currency", setBase);
+    $("refresh").addEventListener("click", refresh);
+    on("plan-amount", (v) => setAmount(Number(v) || 0)); on("plan-monthly", setMonthly); $("real-money").addEventListener("change", (e) => setReal(e.target.checked));
     on("benchmark", (v) => { state.benchmark = v; if (state.mode === "live") loadDataset("morph"); else compute("morph"); });
     on("rebalance", (v) => { state.rebalance = v; compute("morph"); });
     on("rf", (v) => { state.rf = Math.max(-0.05, Math.min(0.2, (Number(v) || 0) / 100)); compute("morph"); });
@@ -659,7 +743,7 @@
     document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !(e.target.matches("input:not([type=range]), textarea, select")) && mixHistory.length) { e.preventDefault(); undoMix(); } });
     $("guide-growth").addEventListener("click", () => Guide.start("chart-growth", $("guide-growth")));
     $("pin-portfolio").addEventListener("click", () => { state.compare = Object.fromEntries(state.symbols.map((s) => [s, state.weights[s]])); toast(T("Pinned. Change the weights and both mixes stay on the chart.")); loadDataset("morph"); });
-    $("unpin-portfolio").addEventListener("click", () => { state.compare = null; loadDataset("morph"); });
+    $("unpin-portfolio").addEventListener("click", unpin);
     for (const b of document.querySelectorAll("#tabs [role=tab]")) { b.addEventListener("click", () => { showTab(b.dataset.tab); tabsToTop(); }); b.addEventListener("keydown", (e) => { const i = TABS.indexOf(b.dataset.tab), k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key]; if (k === undefined) return; e.preventDefault(); const t = TABS[(k + TABS.length) % TABS.length]; showTab(t); $("tabbtn-" + t).focus(); }); }
     $("share").addEventListener("click", () => { writeHash(); const url = location.href + "&l=" + I.lang(); if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast(T("Link copied. It opens this mix, with these dates and settings.")), () => toast(url)); else toast(url); });
     $("table-close").addEventListener("click", () => $("table-dialog").close()); $("table-dialog").addEventListener("click", (e) => { if (e.target === $("table-dialog")) $("table-dialog").close(); });
@@ -676,7 +760,7 @@
   const PRINTED = ["overview", "risk", "stress"]; let screenTheme = null;
   function printReport() {
     if (!last || screenTheme) return; screenTheme = document.documentElement.dataset.theme;
-    if (expanded) expand(expanded.block, expanded.button);
+    if (expanded) expandNow(expanded.block, expanded.button);
     Guide.close(); endChange(); applyTheme("light"); document.body.classList.add("printing");
     for (const t of PRINTED) { const n = $("tab-" + t); n.dataset.print = ""; n.hidden = false; S.render(t, last, "none"); }
     Kit.refreshAll(); setTimeout(() => window.print(), 400);
@@ -693,7 +777,8 @@
   /* What the tabs may use. */
   const A = {
     state, charts, infoButton, fillInfo, toast, nav, showDates, setWeights, loadWeights, markPreset, compute, renderStage, assetColor, assetDash, frontier, writeHash, isPriceIndex, addAsset, buildWeights,
-    cash, setAmount, slide, release, rememberMix,
+    cash, setAmount, setMonthly, setReal, setBase, inflationPace, removeAsset, goWithout,
+ slide, release, rememberMix,
     loadDataset, universe, activeWeights, get dataset() { return dataset; }, get last() { return last; }, rerender: (how) => renderTab(state.tab, how || "morph")
   };
   start();

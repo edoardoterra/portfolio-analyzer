@@ -8,6 +8,9 @@ window.PA_CONFIG = {
   repoUrl: "https://github.com/edoardoterra/portfolio-analyzer",
   pollMinutes: 5,
   maxAssets: 12,
+  /* Other words people search for (without accents). */
+  also: { GOOGL: "google youtube", META: "facebook instagram whatsapp", GLD: "oro or", IAU: "oro or", "4GLD.DE": "oro or", SLV: "argento argent", USO: "petrolio petrole oil", "MC.PA": "louis vuitton dior fendi", "OR.PA": "loreal",
+    "STLAM.MI": "fiat peugeot jeep", "AZN.L": "astra", BIL: "cash liquidita liquidites", ACWI: "world mondo monde", VT: "mondo monde", "EUNL.DE": "mondo monde", SPY: "sp500", VOO: "sp500", "SXR8.DE": "sp500", "^GSPC": "sp500 spx" },
   /* Well-known mixes to start from. */
   examples: [
     { name: "Classic 60/40", weights: { SPY: 60, IEF: 40 } },

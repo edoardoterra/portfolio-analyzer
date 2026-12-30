@@ -175,6 +175,18 @@ window.PA_INFO = {
     formula: "Between rebalances: w_i ← w_i (1 + r_i) / (1 + r_p).  Monthly/quarterly: reset at the close of the last trading day of the period.",
     read: "Daily keeps weights constant. Buy and hold never resets, so winners grow into a bigger share. Rebalancing sells what went up and buys what went down."
   },
+  plan: {
+    group: "Settings", title: "How much you invest",
+    what: "The money put in at the start and, if you like, the same amount again every month. The headline, the main chart and the projection all follow it.",
+    formula: "V_t = V_(t−1) (1 + r_t) + deposit on the first trading day of each month.  Yearly return on the deposits: the rate i with Σ deposit_k (1 + i)^(years left) = final value",
+    read: "With monthly deposits the return a year is measured on the time each deposit was really invested, so it differs from the return of the portfolio: money put in just before a rise counts more than money put in after it. Risk and falls are always those of the portfolio, without deposits."
+  },
+  real_money: {
+    group: "Settings", title: "In today's money (inflation)",
+    what: "The same amount bought more in the past. With this on, every amount of the past is turned into what it would be worth at today's prices, so the growth you see is what you gained in purchasing power.",
+    formula: "Real amount_t = amount_t × CPI_last / CPI_t;   real return a year = (1 + CAGR) × (CPI_start / CPI_end)^(1/years) − 1",
+    read: "The final value does not change, because it is already in today's money: the amount at the start goes up. Consumer prices are those of the currency in use (United States, euro area, United Kingdom, Switzerland, Japan), published by the OECD about a month late. They change the headline, the main chart and the return, not the measures of risk."
+  },
   risk_free: {
     group: "Settings", title: "What cash earns (risk-free rate)",
     what: "The annual return of a riskless investment (for example short-term government bills), used by Sharpe, Sortino and alpha.",

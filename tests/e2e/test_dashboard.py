@@ -32,7 +32,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 @pytest.fixture(scope="module")
 def server():
-    from portfolio_analyzer import factors, market
+    from portfolio_analyzer import factors, inflation, market
 
     out = DOCS / "dev-data"
     if out.exists():
@@ -41,6 +41,7 @@ def server():
     spy = next(a for a in manifest["assets"] if a["symbol"] == "SPY")
     dates = market._read_json(out / spy["file"])["dates"]
     factors.simulate_factors(out, dates, manifest["updated_at"])
+    inflation.simulate_inflation(out, manifest["updated_at"])
 
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(DOCS)))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -152,6 +153,18 @@ def test_a_click_on_a_tab_shows_its_chart(new_page, server, width, height):
     page.click("#to-mix")
     page.wait_for_function("scrollY === 0")
     assert page.is_hidden("#to-mix")
+
+
+@pytest.mark.parametrize("lang", ["en", "it", "fr"])
+def test_nothing_overflows_at_any_width(new_page, server, lang):
+    page = new_page(width=1500)
+    open_dashboard(page, server, MIX + f"&l={lang}")
+    for width in [320, 340, 360, 390, 430, 480, 540, 560, 600, 640, 700, 768, 800, 820, 900, 902, 960, 1024, 1180, 1280, 1500]:
+        page.set_viewport_size({"width": width, "height": 800})
+        page.wait_for_timeout(120)
+        assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, width
+        edge = page.evaluate("document.querySelector('#theme-toggle').getBoundingClientRect().right")
+        assert edge <= width, width  # the switches of the header stay on screen
 
 
 @pytest.mark.parametrize("lang", ["en", "it", "fr"])
@@ -322,9 +335,10 @@ def test_chart_tools(page, server):
         tools.nth(1).click()
     assert Path(download.value.path()).read_bytes().startswith(b"\x89PNG")
     tools.nth(2).click()
-    assert page.locator("#stage-chart.expanded").count() == 1
+    page.wait_for_selector("#stage-chart.expanded")
+    page.wait_for_timeout(500)
     page.keyboard.press("Escape")
-    assert page.locator(".expanded").count() == 0
+    page.wait_for_selector(".expanded", state="detached")
 
 
 # ---------------------------------------------------------------- portfolio
@@ -344,10 +358,168 @@ def test_search_adds_an_asset_and_the_link_restores_it(new_page, server):
     other.wait_for_function("document.body.classList.contains('ready') && document.querySelectorAll('.asset').length === 2")
 
 
-def test_unknown_ticker_offers_a_request(page, server):
+# ------------------------------------------------------------- missing data
+def test_a_ticker_without_data_opens_a_window(page, server):
     open_dashboard(page, server)
     page.fill("#asset-search", "NOPE123")
-    assert "template=ticker-request.yml" in page.locator("#search-results a").get_attribute("href")
+    page.press("#asset-search", "Enter")
+    assert "NOPE123" in page.inner_text("#gap-title")
+    link = page.locator(".gap-actions a").get_attribute("href")
+    assert "template=ticker-request.yml" in link and "ticker=NOPE123" in link
+    page.keyboard.press("Escape")
+    assert not page.is_visible("#gap-dialog")
+    # BA is Boeing: it must not become Bank of America in silence, only be proposed
+    page.fill("#asset-search", "ba")
+    page.press("#asset-search", "Enter")
+    assert "BA" in page.inner_text("#gap-title") and "BAC" in page.inner_text(".gap-matches")
+    assert page.locator(".asset").count() == 4
+    page.click(".gap-matches button >> nth=0")
+    page.wait_for_function("document.querySelectorAll('.asset').length === 5")
+    # the names people use work without a window
+    page.fill("#asset-search", "google")
+    page.press("#asset-search", "Enter")
+    page.wait_for_function("document.querySelector('#weights').innerText.includes('GOOGL')")
+    assert not page.is_visible("#gap-dialog")
+
+
+def test_a_link_with_unknown_tickers_says_which(page, server):
+    open_dashboard(page, server, "#p=SPY:50,XYZ:50&b=QWE&c=EUR")
+    page.wait_for_selector("#gap-dialog[open]")
+    assert "XYZ, QWE" in page.inner_text("#gap-body")
+    assert page.locator(".asset").count() == 1
+
+
+def test_a_failed_download_can_be_retried_or_left_out(new_page, server):
+    page = new_page()
+    page.route("**/history/NVDA.json*", lambda r: r.abort())
+    open_dashboard(page, server, MIX)
+    page.fill("#asset-search", "NVDA")
+    page.press("#asset-search", "Enter")
+    page.wait_for_selector("#gap-dialog[open]")
+    assert "NVDA" in page.inner_text("#gap-title")
+    page.click(".gap-actions .btn >> nth=1")
+    page.wait_for_function("document.querySelectorAll('.asset').length === 4")
+    page.wait_for_timeout(800)
+    assert not page.is_visible("#gap-dialog") and "invested 10 years ago" in page.inner_text("#hero-sentence")
+    page.unroute("**/history/NVDA.json*")
+    page.errors.clear()  # the request that failed on purpose
+
+
+def edited_manifest(page, change):
+    """Serves the market data with the list of assets changed by ``change``."""
+    def handler(route):
+        data = route.fetch().json()
+        change(data)
+        route.fulfill(json=data)
+    page.route("**/manifest.json*", handler)
+
+
+def test_old_prices_are_marked(new_page, server):
+    from datetime import datetime, timedelta, timezone
+
+    def change(m):
+        m["simulated"] = False
+        m["updated_at"] = (datetime.now(timezone.utc) - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for a in m["assets"]:
+            if a["symbol"] == "SPY":
+                a["quote"]["market_open"] = True
+            if a["symbol"] == "TLT":
+                a["last_date"] = "2026-01-15"
+
+    page = new_page()
+    edited_manifest(page, change)
+    open_dashboard(page, server, MIX)
+    assert "late" in page.get_attribute("#data-status", "class")  # markets open, prices five hours old
+    assert page.locator(".stuck").count() == 1
+    page.click(".stuck")
+    assert "TLT" in page.inner_text("#gap-title") and "15 Jan 2026" in page.inner_text("#gap-body")
+    page.click(".gap-actions .solid")
+    page.wait_for_function("document.querySelectorAll('.asset').length === 3")
+
+
+def test_the_refresh_button(new_page, server):
+    state = {"at": "2026-12-30T08:00:00Z"}
+
+    def change(m):
+        m["simulated"], m["updated_at"] = False, state["at"]
+
+    page = new_page()
+    edited_manifest(page, change)
+    open_dashboard(page, server, MIX)
+    page.click("#refresh")
+    assert page.is_disabled("#refresh")  # it turns while it looks
+    page.wait_for_selector("#toast:not([hidden])")
+    assert "already have the latest prices" in page.inner_text("#toast")
+    state["at"] = "2026-12-30T09:00:00Z"
+    page.wait_for_selector("#refresh:enabled")
+    page.click("#refresh")
+    page.wait_for_function("document.querySelector('#toast').innerText === 'New prices loaded'")
+    page.unroute("**/manifest.json*")
+    page.route("**/manifest.json*", lambda r: r.abort())
+    page.wait_for_selector("#refresh:enabled")
+    page.click("#refresh")
+    page.wait_for_selector("#gap-dialog[open]")
+    assert "No new prices" in page.inner_text("#gap-title")
+    page.errors.clear()  # the request that failed on purpose
+
+
+# ------------------------------------------------- the plan and inflation
+def test_monthly_deposits_on_past_history(page, server):
+    open_dashboard(page, server, MIX)
+    page.fill("#plan-monthly", "200")
+    page.press("#plan-monthly", "Enter")
+    page.wait_for_function("location.hash.includes('mo=200')")
+    text = page.inner_text("#hero-sentence")
+    assert "plus €200 every month" in text and "You paid in €34,000" in text  # 10,000 and 120 deposits
+    paid = page.evaluate("PAApp.stage.spec.marks.find((m) => m.id === 'paid').y")
+    assert paid[0] == 10000 and paid[-1] == 34000 and paid == sorted(paid)
+    assert page.input_value("#mc-monthly") == "200"  # the projection follows the same plan
+
+
+def test_amounts_in_todays_money(new_page, server):
+    page = new_page()
+    open_dashboard(page, server, MIX)
+    ends = "(() => { const y = PAApp.stage.spec.marks.find((m) => m.id === 'portfolio').y; return [y[0], y[y.length - 1]]; })()"
+    page.wait_for_timeout(1700)
+    before = page.evaluate(ends)
+    page.click("#real-money")
+    page.wait_for_function("location.hash.includes('i=1')")
+    page.wait_for_timeout(800)
+    after = page.evaluate(ends)
+    assert after[0] == pytest.approx(10000 * 1.025 ** 10, rel=0.01)  # simulated prices rise 2.5% a year
+    assert after[1] == pytest.approx(before[1])  # what is in the account today is already today's money
+    assert "beyond inflation" in page.inner_text("#hero-sentence") and "OECD" in page.inner_text("#period-note")
+    assert "Real return" in page.inner_text("#kpis")
+
+    other = new_page()
+    open_dashboard(other, server, page.evaluate("location.hash"))
+    other.wait_for_function("document.querySelector('#hero-sentence').innerText.includes('beyond inflation')")
+    other.select_option("#base-currency", "local")  # many currencies have no single inflation
+    other.wait_for_function("!document.querySelector('#hero-sentence').innerText.includes('inflation')")
+    other.click("#real-money")
+    assert other.is_visible("#gap-dialog")
+    other.click(".gap-actions .btn >> nth=0")
+    other.wait_for_function("document.querySelector('#hero-sentence').innerText.includes('beyond inflation')")
+    assert other.input_value("#base-currency") == "EUR"
+
+
+# --------------------------------------------------------------- the zoom
+def test_a_new_period_is_a_zoom_that_ends_on_the_right_dates(page, server):
+    open_dashboard(page, server, MIX)
+    page.wait_for_timeout(1700)
+    page.click('[data-period="3Y"]')
+    assert page.evaluate("PAApp.stage.zooming()")
+    days = page.evaluate("PAApp.stage.spec.dates.length")
+    page.wait_for_function("!PAApp.stage.zooming()")
+    short = page.evaluate("[PAApp.stage.spec.dates.length, PAApp.last().data.dates.length]")
+    assert short[0] == short[1] < days  # travelling on the long calendar, arriving on the short one
+    page.click('[data-period="10Y"]')
+    x, y = middle(page, "#chart-growth")
+    page.mouse.move(x, y)
+    page.mouse.down()  # touching the chart takes it to the end at once
+    assert not page.evaluate("PAApp.stage.zooming()")
+    page.mouse.up()
+    assert page.evaluate("PAApp.stage.spec.dates.length") == page.evaluate("PAApp.last().data.dates.length")
 
 
 def test_twelve_assets(page, server):
@@ -465,6 +637,7 @@ def test_the_amount_is_edited_in_the_headline_and_kept_in_the_link(new_page, ser
     page.keyboard.type("25,000")
     page.keyboard.press("Enter")
     page.wait_for_function("location.hash.includes('a=25000')")
+    page.wait_for_timeout(900)  # the value counts up to the new one
     assert page.inner_text("#hero-sentence .amount") == "€25,000"
     after = page.inner_text("#hero-sentence b >> nth=0")
     number = [float(t.replace("€", "").replace(",", "")) for t in (before, after)]
@@ -521,7 +694,7 @@ def test_a_guided_reading_follows_the_chart_and_closes(page, server):
     page.click("#guide-growth")
     first = page.inner_text(".guide-card p")
     page.click('[data-period="5Y"]')
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(1200)
     assert page.inner_text(".guide-card p") != first  # the same step, the new numbers
     page.keyboard.press("Escape")
     assert page.locator(".guide-card").count() == 0
@@ -614,7 +787,7 @@ def test_import_positions_from_a_broker(page, server, tmp_path):
     page.wait_for_function("document.querySelectorAll('.asset').length === 2")
     text = page.inner_text("#weights")
     assert "SPY" in text and "ENI.MI" in text
-    assert "XXXX" in page.inner_text("#import-note")
+    assert "XXXX" in page.inner_text("#import-note") and "XXXX" in page.inner_text("#gap-body")
     values = page.eval_on_selector_all("#holdings-table input[type=number]", "l => l.map((n) => Number(n.value))")
     assert values == [10, 400.5, 200, 12.3]  # decimal commas are read
 
@@ -675,7 +848,7 @@ def test_theme_toggle(new_page, server):
     open_dashboard(page, server)
     assert page.evaluate("document.documentElement.dataset.theme") == "light"
     page.click("#theme-toggle")
-    assert page.evaluate("document.documentElement.dataset.theme") == "dark"
+    page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
 
 
 def test_falls_back_to_sample_data(new_page, server):
@@ -683,6 +856,8 @@ def test_falls_back_to_sample_data(new_page, server):
     page.goto(server.replace("dev-data/", "missing/"))
     page.wait_for_selector("body.ready", timeout=30_000)
     assert "simulated" in page.inner_text("#notice")
+    assert "simulated" in page.inner_text("#gap-body")  # a window says it too
+    page.keyboard.press("Escape")
     page.click("#tabbtn-backtest")
     page.wait_for_function("document.querySelectorAll('#bt-table tbody tr').length === 5", timeout=20_000)
     page.errors.clear()  # the missing file is reported by the browser

@@ -8,7 +8,8 @@
  * How a chart moves
  *   Every mark has an id. When new data arrives, marks with the same id travel from
  *   their old pixels to the new ones, so a change of weights reads as a change of shape.
- *   New data is revealed from left to right, the way it happened.
+ *   New data is revealed from left to right, the way it happened; a chart below the
+ *   window waits for the reader. A new period is a zoom: the dates travel, not the shapes.
  *   Nothing moves with "prefers-reduced-motion".
  *
  * How a chart is used
@@ -22,11 +23,15 @@
   "use strict";
   const F = window.PAF, el = F.el, T = window.PAI18n.T, months = window.PAI18n.months;
   const FONT = '"Plex", system-ui, sans-serif';
-  const MORPH = 520, REVEAL = 1100, K = 220;
+  const MORPH = 560, REVEAL = 1500, ZOOM = 820, K = 220;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
   const easeOut = (t) => 1 - (1 - t) ** 3;
   const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+  /* Arrives a little too far and comes back: for things that land, never for lines. */
+  const easeBack = (t) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
+  /* A window that zooms at a steady pace: its width changes by the same factor at every step. Returns 0…1. */
+  const zoomStep = (w0, w1, e) => (Math.abs(w1 - w0) < 1e-6 ? e : (w0 * (w1 / w0) ** e - w0) / (w1 - w0));
   const now = () => performance.now();
   const plots = new Set();
   const isNum = (v) => v !== null && v !== undefined && !Number.isNaN(v);
@@ -87,9 +92,12 @@
       host.append(this.base, this.over, this.tip, this.live, this.empty, this.loader);
       host.tabIndex = 0; host.setAttribute("role", "group");
       this.frame = 0; this.t = 1; this.anim = null;
-      new ResizeObserver(() => { if (this.spec && host.clientWidth) { this.anim = null; this.prev = null; this.build(); this.paint(1); this.paintOver(); if (this.onMove) this.onMove(); } }).observe(host);
+      new ResizeObserver(() => { this.settleZoom(); if (this.spec && host.clientWidth) { this.anim = null; this.prev = null; this.build(); this.paint(1); this.paintOver(); if (this.onMove) this.onMove(); } }).observe(host);
+      // a chart that was drawn below the window plays its entrance when it comes into view
+      new IntersectionObserver((list) => { if (list[list.length - 1].intersectionRatio > 0.12 && this.waiting) { this.waiting = false; if (this.geo && this.spec && !this.anim && !this.spot) { this.anim = { kind: "reveal", start: now(), dur: this.spec.revealMs || REVEAL }; this.loop(); } } }, { threshold: [0, 0.13, 0.3] }).observe(host);
       plots.add(this);
     }
+    onScreen() { const r = this.host.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight * 0.88; }
     css(name) { return F.cssVar(this.host, name); }
     color(c) { return c && c.startsWith("--") ? this.css(c) : c; }
     sizeCanvas(c) {
@@ -111,15 +119,18 @@
       this.message(""); this.loading(false);
       const had = !!this.geo && !!this.spec;
       if (had && this.anim) this.prev = this.anim.kind === "morph" ? this.geo : null; else this.prev = this.geo;
-      this.spec = spec;
+      const old = this.spec, was = this.geo; this.spec = spec; this.waiting = false; this.quick = how === "none"; // while a slider moves, only the lines
       if (spec.label) this.host.setAttribute("aria-label", spec.label + (this.hint ? ". " + T("Use the arrow keys to read values, plus and minus to zoom, zero to reset.") : ""));
       if (!this.host.clientWidth) { this.geo = null; return; }
       this.build(); this.buildLegend();
+      const zoom = had && how !== "none" && !F.reducedMotion && this.zoomPlan ? this.zoomPlan(old, was, spec) : null;
       if (F.reducedMotion || how === "none") { this.anim = null; this.prev = null; }
+      else if (zoom) { this.prev = null; this.hover = null; this.glide = null; this.showTip(null); this.anim = { kind: "zoom", start: now(), dur: ZOOM, zoom }; }
+      else if ((how === "reveal" || !had || !this.prev) && !this.onScreen()) { this.anim = null; this.prev = null; this.waiting = true; }
       else if (how === "reveal" || !had || !this.prev) this.anim = { kind: "reveal", start: now(), dur: spec.revealMs || REVEAL };
       else this.anim = { kind: "morph", start: now(), dur: MORPH };
-      this.loop();
-      if (this.onMove) this.onMove(); // the guided reading follows its chart
+      this.host.classList.toggle("zooming", this.zooming()); this.loop();
+      if (this.onMove && !this.zooming()) this.onMove(); // the guided reading follows its chart
     }
     loop() {
       cancelAnimationFrame(this.frame);
@@ -127,13 +138,20 @@
         const a = this.anim;
         if (!a) { this.paint(1); this.paintOver(); return; }
         const t = clamp((now() - a.start) / a.dur, 0, 1);
-        this.paint(t); this.paintOver();
+        if (a.kind === "zoom" && t < 1) this.zoomFrame(a.zoom, t);
+        else { if (a.kind === "zoom") { this.spec = a.zoom.spec; this.anim = null; this.build(); this.anim = a; } this.paint(t); }
+        this.paintOver();
         if (t < 1) this.frame = requestAnimationFrame(step);
-        else { const done = a.done; this.anim = null; this.prev = null; this.paint(1); this.paintOver(); if (done) done(); }
+        else { const done = a.done; this.anim = null; this.prev = null; this.paint(1); this.paintOver(); if (a.kind === "zoom") this.arrived(); if (done) done(); }
       };
       step();
     }
-    refresh() { if (this.spec && this.host.clientWidth) { this.anim = null; this.prev = null; this.build(); this.buildLegend(); this.paint(1); this.paintOver(); } }
+    zooming() { return !!this.anim && this.anim.kind === "zoom"; }
+    arrived() { this.host.classList.remove("zooming"); if (this.onMove) this.onMove(); }
+    settleZoom() { if (this.zooming()) { this.spec = this.anim.zoom.spec; this.anim = null; this.host.classList.remove("zooming"); } }
+    /* Someone touched the chart: go to the end of the zoom, so that days and positions are the real ones. */
+    finishZoom() { if (!this.zooming()) return; cancelAnimationFrame(this.frame); this.settleZoom(); this.build(); this.paint(1); this.paintOver(); this.arrived(); }
+    refresh() { this.settleZoom(); this.quick = false; if (this.spec && this.host.clientWidth) { this.anim = null; this.prev = null; this.build(); this.buildLegend(); this.paint(1); this.paintOver(); } }
     markAlpha(m) { return this.spot ? (this.spot.ids && !this.spot.ids.includes(m.id) ? 0.13 : 1) : this.focusId && this.focusId !== m.id && m.name && !(this.linked && m.lead) ? 0.16 : 1; }
     /* Light up one mark, here and on every other chart that has it. */
     focus(id) { const has = id && this.spec && this.spec.marks.some((m) => m.id === id); if (!this.geo || this.anim || this.focusId === (has ? id : null)) return; this.focusId = has ? id : null; this.linked = has; this.paint(1); } // the portfolio stays lit
@@ -147,7 +165,7 @@
         const off = this.hidden.has(m.id);
         const sw = el("i", { class: "sw " + (m.swatch || (m.type === "line" ? (m.dash ? "dash" : "line") : m.type === "dots" || m.type === "point" ? "dot" : "box")), style: "--c:" + this.color(m.color) + (m.opacity && m.opacity < 0.5 ? ";opacity:" + Math.min(1, m.opacity * 2.6) : "") });
         box.append(el("button", { type: "button", class: "chip", "aria-pressed": String(!off), title: T(off ? "Show {name}" : "Hide {name}", { name: m.name }),
-          onclick: () => { if (off) this.hidden.delete(m.id); else this.hidden.add(m.id); this.focusId = null; this.update(this.spec, "morph"); },
+          onclick: () => { this.settleZoom(); if (off) this.hidden.delete(m.id); else this.hidden.add(m.id); this.focusId = null; this.update(this.spec, "morph"); },
           onpointerenter: (e) => { if (e.pointerType === "mouse" && !off) { this.focusId = m.id; this.linked = false; this.paint(1); } },
           onpointerleave: () => { if (this.focusId) { this.focusId = null; this.paint(1); } } }, [sw, m.name]));
       }
@@ -206,15 +224,15 @@
       const step = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
       const fmt = (v) => s.y.format(v, step);
       ctx.font = "12px " + FONT;
-      g.L = s.y.hide ? 8 : Math.ceil(Math.max(...ticks.map((v) => ctx.measureText(fmt(v)).width), 18)) + 12;
+      const fr = s.frame; g.L = fr ? fr.L : s.y.hide ? 8 : Math.ceil(Math.max(...ticks.map((v) => ctx.measureText(fmt(v)).width), 18)) + 12;
       g.T = s.top === undefined ? 12 : s.top; g.B = H - (s.x && s.x.title ? 42 : 26);
       const tagged = wide ? marks.filter((m) => m.tag) : [];
       ctx.font = "600 12px " + FONT;
-      g.tagW = tagged.length ? Math.min(150, Math.max(...tagged.map((m) => ctx.measureText(m.name + "  " + this.tagText(m)).width)) + 26) : 0;
+      g.tagW = fr ? fr.tagW : tagged.length ? Math.min(184, Math.max(...tagged.map((m) => ctx.measureText(m.name + "  " + this.tagText(m)).width + (m.lead ? 8 : 0))) + 26) : 0;
       g.R = W - (tagged.length ? g.tagW : 10);
       // x
       let x0, x1;
-      if (time) { x0 = 0; x1 = Math.max(1, s.dates.length - 1); }
+      if (time) [x0, x1] = s.win || [0, Math.max(1, s.dates.length - 1)];
       else if (this.view) { x0 = this.view.x0; x1 = this.view.x1; }
       else [x0, x1] = s.x.domain || this.domainX(marks);
       g.x0 = x0; g.x1 = x1; g.y0 = lo; g.y1 = hi; g.log = log;
@@ -224,7 +242,8 @@
       g.y = (v) => g.B - ((log ? Math.log(Math.max(v, 1e-12)) : v) - a) / (b - a) * (g.B - g.T);
       g.yInv = (p) => { const u = a + (g.B - p) / (g.B - g.T) * (b - a); return log ? Math.exp(u) : u; };
       g.yticks = s.y.hide ? [] : ticks.map((v) => ({ key: v.toPrecision(8), v, py: g.y(v), label: fmt(v) }));
-      if (time) g.xticks = dateTicks(s.dates, g.R - g.L).map((t) => ({ key: t.key, px: g.x(t.i), label: t.label, strong: t.strong }));
+      const i0 = time ? Math.max(0, Math.floor(x0)) : 0;
+      if (time) g.xticks = dateTicks(s.win ? s.dates.slice(i0, Math.ceil(x1) + 1) : s.dates, g.R - g.L).map((t) => ({ key: t.key, px: g.x(t.i + i0), label: t.label, strong: t.strong }));
       else {
         const tx = s.x.ticks || niceTicks(x0, x1, Math.floor((g.R - g.L) / 90)), sx = tx.length > 1 ? tx[1] - tx[0] : 1;
         g.xticks = tx.filter((v) => v >= x0 - 1e-9 && v <= x1 + 1e-9).map((v) => ({ key: v.toPrecision(8), px: g.x(v), label: s.x.format(v, sx) }));
@@ -233,16 +252,18 @@
       // labels at the right end of the lines, pushed apart
       g.tags = tagged.map((m) => { const p = g.marks.get(m.id), y = p.endY; return { id: m.id, m, y, py: y }; }).filter((t) => isNum(t.y));
       g.tags.sort((p, q) => p.y - q.y);
-      const gap = 17;
-      for (let i = 1; i < g.tags.length; i++) g.tags[i].py = Math.max(g.tags[i].py, g.tags[i - 1].py + gap);
+      const gap = (i) => (g.tags[i].m.lead || g.tags[i - 1].m.lead ? 19.5 : 17); // the filled one needs more air
+      for (let i = 1; i < g.tags.length; i++) g.tags[i].py = Math.max(g.tags[i].py, g.tags[i - 1].py + gap(i));
       const overflow = g.tags.length ? g.tags[g.tags.length - 1].py - (g.B - 4) : 0;
-      if (overflow > 0) { g.tags[g.tags.length - 1].py -= overflow; for (let i = g.tags.length - 2; i >= 0; i--) g.tags[i].py = Math.min(g.tags[i].py, g.tags[i + 1].py - gap); }
+      if (overflow > 0) { g.tags[g.tags.length - 1].py -= overflow; for (let i = g.tags.length - 2; i >= 0; i--) g.tags[i].py = Math.min(g.tags[i].py, g.tags[i + 1].py - gap(i + 1)); }
       this.geo = g;
     }
-    tagText(m) { const v = m.y[m.y.length - 1]; return (m.tagFormat || this.spec.y.format)(v); }
+    endOf(m) { return this.spec.win && !m.x ? Math.min(m.y.length - 1, Math.round(this.spec.win[1])) : m.y.length - 1; }
+    tagText(m) { return (m.tagFormat || this.spec.y.format)(m.y[this.endOf(m)]); }
     domainY(marks) {
       const y = this.spec.y;
       if (this.view) return [this.view.y0, this.view.y1];
+      if (this.spec.frame) return this.spec.frame.y;
       if (y.domain) return y.domain;
       if (this.spec.fixedY && this.geo) return [this.geo.y0, this.geo.y1]; // the scale stands still under the pointer
       let lo = Infinity, hi = -Infinity;
@@ -278,11 +299,44 @@
         return m.step ? arr[l] : lerp(arr[l], arr[h], (u - x[l]) / (x[h] - x[l] || 1));
       };
       const sample = (arr) => { const out = new Array(K); for (let k = 0; k < K; k++) { const v = at(arr, k); out[k] = isNum(v) ? g.y(v) : null; } return out; };
-      if (m.type === "line") { let e = m.y.length - 1; while (e >= 0 && !isNum(m.y[e])) e--; return { s: sample(m.y), endY: e >= 0 ? g.y(m.y[e]) : null }; }
+      if (m.type === "line") { let e = this.endOf(m); while (e >= 0 && !isNum(m.y[e])) e--; return { s: sample(m.y), endY: e >= 0 ? g.y(m.y[e]) : null }; }
       if (m.type === "area") return { s0: sample(m.y0), s1: sample(m.y1) };
       if (m.type === "dots") return { p: m.data.map((d) => [g.x(d.x), g.y(d.y)]) };
       if (m.type === "bars") return { h: m.values.map((v) => g.y(v)) };
       return {};
+    }
+
+    // ............................................................... zooming
+    /* From one period to another that contains it, or the other way round: both sit on the longer
+       series, and the window travels along it. Null when the two periods do not share a calendar. */
+    zoomPlan(a, ga, b) {
+      if (!a || !ga || !a.dates || !b.dates || a.kind !== b.kind || (a.dates.length === b.dates.length && !a.win)) return null;
+      const grow = b.dates.length > a.dates.length, long = grow ? b.dates : a.dates, short = grow ? a.dates : b.dates, n = short.length;
+      const i = long.indexOf(short[0]), j = i + n - 1; if (i < 0 || n < 3 || long[j] !== short[n - 1]) return null;
+      const from = grow ? [ga.x0 + i, ga.x1 + i] : [ga.x0, ga.x1], to = grow ? [0, long.length - 1] : [i, j], olds = new Map(a.marks.map((m) => [m.id, m])), g = this.geo;
+      return { spec: b, long, i, j, grow, from, to, olds, y: [[ga.y0, ga.y1], [g.y0, g.y1]], L: [ga.L, g.L], tagW: [ga.tagW, g.tagW] };
+    }
+    zoomFrame(z, t) {
+      const b = z.spec, e = zoomStep(z.from[1] - z.from[0], z.to[1] - z.to[0], easeInOut(t)), mixed = (p) => lerp(p[0], p[1], e), n = z.long.length;
+      const lg = b.y.log && z.y[0][0] > 0 && z.y[1][0] > 0, y = [0, 1].map((k) => (lg ? Math.exp(lerp(Math.log(z.y[0][k]), Math.log(z.y[1][k]), e)) : lerp(z.y[0][k], z.y[1][k], e)));
+      /* Values on the long calendar. Where both periods have one, from the old to the new; elsewhere the only
+         one there is, moved so that the line has no step: multiplied if the series starts again from the same amount. */
+      const blend = (o, w) => {
+        if (!w) return o; if (!o) return z.grow ? w : new Array(z.i).fill(null).concat(Array.from(w), new Array(n - 1 - z.j).fill(null));
+        const base = z.grow ? w : o, part = z.grow ? o : w, k1 = z.grow ? 1 - e : e, out = new Array(n), last = part.length - 1;
+        const edge = (p, q) => (!isNum(p) || !isNum(q) ? (v) => v : b.rebased && q > 0 ? (v) => (isNum(v) ? v * lerp(1, p / q, k1) : v) : (v) => (isNum(v) ? v + (p - q) * k1 : v)), left = edge(part[0], base[z.i]), right = edge(part[last], base[z.j]);
+        for (let k = 0; k < n; k++) { if (k < z.i) out[k] = left(base[k]); else if (k > z.j) out[k] = right(base[k]); else { const p = part[k - z.i], q = base[k]; out[k] = isNum(p) && isNum(q) ? lerp(q, p, k1) : isNum(q) ? q : p; } }
+        return out;
+      };
+      const marks = b.marks.map((m) => {
+        const o = z.olds.get(m.id), c = Object.assign({}, m); if (m.x) return c;
+        for (const k of ["y", "y0", "y1"]) if (m[k]) c[k] = blend(o && o[k], m[k]);
+        if (m.type === "dots") { const src = z.grow || !o ? m.data : o.data, d = z.grow || o ? 0 : z.i; c.data = d ? src.map((p) => Object.assign({}, p, { x: p.x + d })) : src; }
+        if (!o) c.alpha = (m.alpha === undefined ? 1 : m.alpha) * e; return c;
+      });
+      const move = (list) => (list || []).map((q) => Object.assign({}, q, { alpha: e }));
+      this.spec = Object.assign({}, b, { dates: z.long, marks, win: [mixed([z.from[0], z.to[0]]), mixed([z.from[1], z.to[1]])], frame: { y, L: mixed(z.L), tagW: mixed(z.tagW) }, regions: move((b.regions || []).filter((r) => r.from)), vlines: [] });
+      this.build(); this.paint(1);
     }
 
     // ............................................................... painting
@@ -290,8 +344,10 @@
       if (!this.geo) return;
       const ctx = this.sizeCanvas(this.base), g = this.geo, s = this.spec, a = this.anim;
       const morph = a && a.kind === "morph" && this.prev ? easeOut(t) : 1, p = morph < 1 ? this.prev : null;
-      const reveal = a && (a.kind === "reveal" || a.kind === "play") ? (a.kind === "play" ? t : easeInOut(t)) : 1;
-      this.revealAt = reveal;
+      // the entrance: axes, then the lines with the portfolio in front, then names and values at their ends
+      const enter = a && a.kind === "reveal", play = a && a.kind === "play", late = enter ? Math.max(0, ...s.marks.map((m) => m.delay || 0)) : 0;
+      const front = (m) => (play ? t : enter ? easeInOut(clamp(t / 0.8 * (1 + late) - (m && m.delay || 0), 0, 1)) : 1), reveal = front(null);
+      const axes = enter ? easeOut(clamp(t / 0.3, 0, 1)) : 1, ends = enter ? easeOut(clamp((t - 0.74) / 0.26, 0, 1)) : play ? 0 : 1; this.enter = enter ? t : null;
       const ink2 = this.css("--ink-2"), ink3 = this.css("--ink-3"), grid = this.css("--grid"), axis = this.css("--axis");
       // regions
       for (const r of s.regions || []) this.paintRegion(ctx, r, g, reveal);
@@ -301,8 +357,8 @@
         for (const k of list) {
           const y = p ? lerp(geo === g ? p.y(k.v) : k.py, geo === g ? k.py : g.y(k.v), morph) : k.py;
           if (y < g.T - 2 || y > g.B + 2) continue;
-          ctx.globalAlpha = al; ctx.strokeStyle = k.v === 0 && s.y.zeroLine !== false ? axis : grid;
-          ctx.beginPath(); ctx.moveTo(g.L, Math.round(y) + 0.5); ctx.lineTo(g.R, Math.round(y) + 0.5); ctx.stroke();
+          ctx.globalAlpha = al * axes; ctx.strokeStyle = k.v === 0 && s.y.zeroLine !== false ? axis : grid;
+          ctx.beginPath(); ctx.moveTo(g.L, Math.round(y) + 0.5); ctx.lineTo(lerp(g.L, g.R, axes), Math.round(y) + 0.5); ctx.stroke();
           ctx.fillStyle = ink2; ctx.textAlign = "right"; ctx.fillText(k.label, g.L - 8, y);
         }
         ctx.globalAlpha = 1;
@@ -320,18 +376,21 @@
       if (s.x && s.x.title) { ctx.fillStyle = ink3; ctx.textAlign = "center"; ctx.fillText(s.x.title, (g.L + g.R) / 2, g.B + 26); }
       for (const r of s.regions || []) this.paintRegion(ctx, r, g, reveal, true); // the words go above the grid
       // marks, clipped to the plot (and to the revealed part)
-      ctx.save(); ctx.beginPath(); ctx.rect(g.L - 7, g.T - 7, (g.R - g.L + 14) * reveal, g.B - g.T + 13); ctx.clip();
+      ctx.save(); ctx.beginPath(); ctx.rect(g.L - 7, g.T - 7, g.R - g.L + 14, g.B - g.T + 13); ctx.clip();
       const over = (s.hlines || []).filter((h) => h.over);
       for (const h of s.hlines || []) if (!h.over) this.paintHline(ctx, h, g);
       if (p) for (const [id, gm] of p.marks) if (!g.marks.has(id)) { const m = (this.prevMarks || []).find((q) => q.id === id); if (m) this.paintMark(ctx, m, gm, null, 0, (1 - morph), p); }
       const order = this.visible();
-      for (const m of order) this.paintMark(ctx, m, g.marks.get(m.id), p && p.marks.get(m.id), morph, (p && !p.marks.has(m.id) ? morph : 1) * this.markAlpha(m), g);
+      for (const m of order) {
+        const f = front(m), cut = f < 1 && m.type !== "dots" && m.type !== "bars"; if (cut) { ctx.save(); ctx.beginPath(); ctx.rect(g.L - 7, g.T - 7, (g.R - g.L + 14) * f, g.B - g.T + 13); ctx.clip(); }
+        this.paintMark(ctx, m, g.marks.get(m.id), p && p.marks.get(m.id), morph, (p && !p.marks.has(m.id) ? morph : 1) * this.markAlpha(m), g); if (cut) ctx.restore();
+      }
       for (const h of over) this.paintHline(ctx, h, g);
       ctx.restore();
       for (const v of s.vlines || []) this.paintVline(ctx, v, g, reveal);
-      this.paintTags(ctx, g, p, morph, reveal);
-      this.paintLabels(ctx, g, p, morph);
-      if (reveal < 1) this.paintLead(ctx, g, reveal);
+      this.paintTags(ctx, g, p, morph, ends);
+      this.paintLabels(ctx, g, p, morph, ends);
+      if (reveal < 1 || late && t < 0.8) this.paintLead(ctx, g, front);
       if (morph >= 1) this.prevMarks = order.slice();
     }
     paintRegion(ctx, r, g, reveal, words) {
@@ -339,14 +398,15 @@
       if (i0 === null || i1 === null || i1 <= i0) return;
       const xa = Math.max(g.L, g.x(i0)), xb = Math.min(g.x(i1), lerp(g.L, g.R, reveal));
       if (xb <= xa) return;
-      const c = this.color(r.color || "--down");
+      const c = this.color(r.color || "--down"); ctx.globalAlpha = r.alpha === undefined ? 1 : r.alpha;
       if (!words) { ctx.fillStyle = F.alpha(c, 0.1); ctx.fillRect(xa, g.T, xb - xa, g.B - g.T);
-      ctx.fillStyle = F.alpha(c, 0.75); ctx.fillRect(xa, g.T, xb - xa, 2); return; }
+      ctx.fillStyle = F.alpha(c, 0.75); ctx.fillRect(xa, g.T, xb - xa, 2); ctx.globalAlpha = 1; return; }
       if (r.label) {
         ctx.font = "600 12px " + FONT; ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillStyle = this.css("--ink");
         const w = ctx.measureText(r.label).width, x = xa + 6 + w < g.R ? xa + 6 : Math.max(g.L, xb - 6 - w);
         ctx.lineWidth = 5; ctx.lineJoin = "round"; ctx.strokeStyle = this.css("--surface"); ctx.strokeText(r.label, x, g.T + 8); ctx.fillText(r.label, x, g.T + 8);
       }
+      ctx.globalAlpha = 1;
     }
     paintHline(ctx, h, g) {
       const y = g.y(h.value); if (y < g.T || y > g.B) return;
@@ -381,8 +441,12 @@
         if (m.fill !== undefined) {
           trace(); const y0 = clamp(g.y(m.fill === "base" ? g.y0 : m.fill), g.T, g.B), up = m.fillDown;
           const xs = this.xRange(m, g); ctx.lineTo(xs[1], y0); ctx.lineTo(xs[0], y0); ctx.closePath();
-          const gr = ctx.createLinearGradient(0, g.T, 0, g.B); gr.addColorStop(up ? 1 : 0, F.alpha(c, m.fillAlpha || 0.24)); gr.addColorStop(up ? 0 : 1, F.alpha(c, 0.02));
+          const gr = ctx.createLinearGradient(0, g.T, 0, g.B); const fa = m.fillAlpha || 0.24; gr.addColorStop(up ? 1 : 0, F.alpha(c, fa * 1.25)); gr.addColorStop(up ? 0.55 : 0.45, F.alpha(c, fa * 0.5)); gr.addColorStop(up ? 0 : 1, F.alpha(c, 0));
           ctx.fillStyle = gr; ctx.fill();
+        }
+        if (m.lead) { // the portfolio sits above the others: a soft light, then a gap in the colour of the background
+          ctx.lineJoin = ctx.lineCap = "round"; if (!this.quick && !this.zooming()) for (const [w, k] of [[13, 0.05], [8, 0.08]]) { trace(); ctx.strokeStyle = F.alpha(c, k); ctx.lineWidth = w; ctx.stroke(); }
+          trace(); ctx.strokeStyle = F.alpha(this.css("--surface"), 0.85); ctx.lineWidth = (m.width || 2) + 3; ctx.stroke();
         }
         trace(); ctx.strokeStyle = c; ctx.lineWidth = (m.width || 2) + (this.focusId === m.id ? 0.75 : 0); ctx.lineJoin = "round"; ctx.lineCap = m.dash ? "butt" : "round"; ctx.setLineDash(m.dash || []); ctx.stroke(); ctx.setLineDash([]);
       } else if (m.type === "area") {
@@ -398,13 +462,16 @@
         else { const px = Math.ceil(W); for (let q = 0; q < px; q++) { const a = Math.floor(q / px * n), b = Math.max(a + 1, Math.floor((q + 1) / px * n)); let lo = 0, hi = 0; for (let i = a; i < b; i++) { if (m.y[i] < lo) lo = m.y[i]; if (m.y[i] > hi) hi = m.y[i]; } ctx.fillRect(g.L + q, g.y(hi), 1, Math.max(1, g.y(lo) - g.y(hi))); } }
       } else if (m.type === "bars") {
         const z = g.y(0);
-        m.values.forEach((_, i) => { const y = mix_ && pm.h.length === gm.h.length ? lerp(pm.h[i], gm.h[i], morph) : lerp(z, gm.h[i], this.anim && this.anim.kind === "reveal" ? easeOut(clamp(this.revealAt * 1.6 - i / m.values.length * 0.6, 0, 1)) : 1);
-          const xa = g.x(m.edges[i]) + 1, xb = g.x(m.edges[i + 1]) - 1; ctx.fillStyle = m.colors ? this.color(m.colors(i)) : c; ctx.beginPath(); ctx.roundRect(xa, y, Math.max(1, xb - xa), Math.max(0, z - y), [Math.min(3, (xb - xa) / 2), Math.min(3, (xb - xa) / 2), 0, 0]); ctx.fill(); });
+        m.values.forEach((_, i) => { const y = mix_ && pm.h.length === gm.h.length ? lerp(pm.h[i], gm.h[i], morph) : lerp(z, gm.h[i], this.enter === null ? 1 : easeBack(clamp((this.enter * 1.9 - i / m.values.length * 0.9), 0, 1)));
+          const xa = g.x(m.edges[i]) + 1, xb = g.x(m.edges[i + 1]) - 1; const bc = m.colors ? this.color(m.colors(i)) : c, bg = ctx.createLinearGradient(0, g.T, 0, z); bg.addColorStop(0, bc); bg.addColorStop(1, F.alpha(bc, 0.62)); ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(xa, y, Math.max(1, xb - xa), Math.max(0, z - y), [Math.min(3, (xb - xa) / 2), Math.min(3, (xb - xa) / 2), 0, 0]); ctx.fill(); });
       } else if (m.type === "dots") {
-        const same = mix_ && pm.p.length === gm.p.length, r = m.r || 4, surf = this.css("--surface");
+        const same = mix_ && pm.p.length === gm.p.length, surf = this.css("--surface"), inn = this.enter; let r = m.r || 4;
+        const mid = inn !== null && m.small ? gm.p.reduce((q, v) => [q[0] + v[0] / gm.p.length, q[1] + v[1] / gm.p.length], [0, 0]) : null, tint = m.shade ? this.tints(m.color, m.color2) : null;
+        if (inn !== null && !m.small) { const k = easeBack(clamp((inn - 0.62 - (m.delay || 0)) / 0.3, 0, 1)); if (k <= 0) { ctx.globalAlpha = 1; return; } r *= k; }
         m.data.forEach((d, i) => {
-          let [x, y] = gm.p[i]; if (same) { x = lerp(pm.p[i][0], x, morph); y = lerp(pm.p[i][1], y, morph); }
-          if (m.small) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); return; }
+          let [x, y] = gm.p[i];
+          if (mid) { const k = easeOut(clamp(inn / 0.62 - Math.hypot(x - mid[0], y - mid[1]) / g.W * 0.7, 0, 1)); if (k <= 0) return; x = lerp(mid[0], x, k); y = lerp(mid[1], y, k); } // the cloud opens from its centre if (same) { x = lerp(pm.p[i][0], x, morph); y = lerp(pm.p[i][1], y, morph); }
+          if (m.small) { ctx.fillStyle = tint ? tint[Math.round(clamp(m.shade[i], 0, 1) * (tint.length - 1))] : c; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); return; }
           if (m.grip) { ctx.fillStyle = F.alpha(c, 0.22); ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 6.2832); ctx.fill(); ctx.fillStyle = surf; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); ctx.strokeStyle = c; ctx.lineWidth = 3.5; ctx.stroke(); return; }
           if (m.ring) { ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.stroke(); return; }
           this.shape(ctx, m.shape, x, y, r + 2); ctx.fillStyle = surf; ctx.fill();
@@ -413,6 +480,8 @@
       }
       ctx.globalAlpha = 1;
     }
+    /* Steps between two colours, for dots whose tint says something. */
+    tints(a, b) { const p = F.rgb(this.color(a)), q = F.rgb(this.color(b)); return Array.from({ length: 16 }, (_, k) => `rgb(${p.map((v, j) => Math.round(lerp(v, q[j], k / 15))).join(",")})`); }
     shape(ctx, kind, x, y, r) {
       ctx.beginPath();
       if (kind === "triangle") { ctx.moveTo(x, y - r * 1.15); ctx.lineTo(x + r * 1.1, y + r * 0.8); ctx.lineTo(x - r * 1.1, y + r * 0.8); ctx.closePath(); }
@@ -423,45 +492,50 @@
     xRange(m, g) { if (this.spec.dates && !m.x) return [g.x(0), g.x(m.y.length - 1)]; return [Math.max(g.L, g.x(m.x[0])), Math.min(g.R, g.x(m.x[m.x.length - 1]))]; }
     /* Full-resolution path; long series are reduced to the extremes of each pixel column. */
     traceLine(ctx, m, g) {
-      const n = m.y.length, W = g.R - g.L, X = m.x ? (i) => g.x(m.x[i]) : (i) => g.x(i);
+      const own = !!m.x, from = own ? 0 : Math.max(0, Math.floor(g.x0) - 1), n = own ? m.y.length : Math.min(m.y.length, Math.ceil(g.x1) + 2) - from, W = g.R - g.L, X = own ? (i) => g.x(m.x[i]) : (i) => g.x(i);
       let pen = false;
       const to = (x, y) => { if (pen) ctx.lineTo(x, y); else ctx.moveTo(x, y); pen = true; };
-      if (n <= W * 2 || m.step) { let py = null; for (let i = 0; i < n; i++) { if (!isNum(m.y[i])) { pen = false; continue; } const x = X(i), y = g.y(m.y[i]); if (m.step && pen) ctx.lineTo(x, py); to(x, y); py = y; } return; }
+      if (n <= W * 2 || m.step) { let py = null; for (let i = from; i < from + n; i++) { if (!isNum(m.y[i])) { pen = false; continue; } const x = X(i), y = g.y(m.y[i]); if (m.step && pen) ctx.lineTo(x, py); to(x, y); py = y; } return; }
       const cols = Math.ceil(W);
       for (let q = 0; q < cols; q++) {
-        const a = Math.floor(q / cols * n), b = Math.max(a + 1, Math.floor((q + 1) / cols * n)); let lo = null, hi = null;
+        const a = from + Math.floor(q / cols * n), b = Math.max(a + 1, from + Math.floor((q + 1) / cols * n)); let lo = null, hi = null;
         for (let i = a; i < b; i++) { if (!isNum(m.y[i])) continue; if (lo === null || m.y[i] < m.y[lo]) lo = i; if (hi === null || m.y[i] > m.y[hi]) hi = i; }
         if (lo === null) { pen = false; continue; }
         for (const i of lo < hi ? [lo, hi] : [hi, lo]) to(X(i), g.y(m.y[i]));
       }
     }
-    paintTags(ctx, g, p, morph, reveal) {
-      if (!g.tags.length || reveal < 1) return;
+    paintTags(ctx, g, p, morph, show) {
+      if (!g.tags.length || !show) return;
       const old = p ? new Map(p.tags.map((t) => [t.id, t])) : null; ctx.textBaseline = "middle"; ctx.textAlign = "left";
       for (const t of g.tags) {
         const o = old && old.get(t.id), y = o ? lerp(o.y, t.y, morph) : t.y, py = o ? lerp(o.py, t.py, morph) : t.py, c = this.color(t.m.color);
-        ctx.globalAlpha = this.markAlpha(t.m); ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(g.R + 2, y); ctx.lineTo(g.R + 9, py); ctx.lineTo(g.R + 15, py); ctx.stroke();
+        const al = this.markAlpha(t.m) * show; ctx.save(); ctx.translate((show - 1) * 14, 0); ctx.globalAlpha = al; ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(g.R + 2, y); ctx.lineTo(g.R + 9, py); ctx.lineTo(g.R + 15, py); ctx.stroke();
         ctx.fillStyle = c; ctx.beginPath(); ctx.arc(g.R, y, t.m.width > 2 ? 4 : 3, 0, 6.2832); ctx.fill();
-        ctx.font = "12px " + FONT; ctx.fillStyle = this.css("--ink-2"); ctx.fillText(t.m.name, g.R + 19, py);
-        const w = ctx.measureText(t.m.name).width; ctx.font = "600 12px " + FONT; ctx.fillStyle = this.css("--ink"); ctx.fillText(this.tagText(t.m), g.R + 24 + w, py);
+        ctx.font = "12px " + FONT; const w = ctx.measureText(t.m.name).width, txt = this.tagText(t.m);
+        if (t.m.lead) { ctx.font = "600 12px " + FONT; const all = w + ctx.measureText(txt).width + 13; ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(g.R + 14, py - 9.5, all, 19, 5); ctx.fill(); ctx.font = "12px " + FONT; } // the portfolio's own is filled
+        ctx.fillStyle = this.css(t.m.lead ? "--surface" : "--ink-2"); ctx.fillText(t.m.name, g.R + 19, py);
+        ctx.font = "600 12px " + FONT; ctx.fillStyle = this.css(t.m.lead ? "--surface" : "--ink"); ctx.fillText(txt, g.R + 24 + w, py); ctx.restore();
       }
       ctx.globalAlpha = 1;
     }
     /* Names next to dots, placed without overlaps. */
-    paintLabels(ctx, g, p, morph) {
-      const items = [];
-      for (const m of this.visible()) if (m.type === "dots" && m.labels) m.data.forEach((d, i) => { if (!d.label) return; const q = g.marks.get(m.id).p[i], o = p && p.marks.get(m.id), a = o && o.p.length === m.data.length ? o.p[i] : q; items.push({ x: lerp(a[0], q[0], morph), y: lerp(a[1], q[1], morph), text: d.label, prio: m.prio || 0, al: this.markAlpha(m) }); });
+    paintLabels(ctx, g, p, morph, show) {
+      if (!show) return; const items = [];
+      for (const m of this.visible()) if (m.type === "dots" && m.labels) m.data.forEach((d, i) => { if (!d.label) return; const q = g.marks.get(m.id).p[i], o = p && p.marks.get(m.id), a = o && o.p.length === m.data.length ? o.p[i] : q; items.push({ x: lerp(a[0], q[0], morph), y: lerp(a[1], q[1], morph), text: d.label, prio: m.prio || 0, al: this.markAlpha(m) * show }); });
       if (!items.length) return;
       ctx.font = "600 12px " + FONT; ctx.textBaseline = "middle"; ctx.textAlign = "left";
       items.sort((a, b) => b.prio - a.prio);
       const dots = items.map((t) => [t.x - 9, t.y - 9, t.x + 9, t.y + 9]), placed = [], hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
       const spots = [[12, 0, 1], [-12, 0, -1], [10, -15, 1], [10, 15, 1], [-10, -15, -1], [-10, 15, -1], [12, -29, 1], [12, 29, 1], [-12, -29, -1], [-12, 29, -1]];
+      const path = []; for (const m of this.visible()) if (m.type === "line" && m.lead && m.x) for (let i = 1; i < m.x.length; i++) { const a = [g.x(m.x[i - 1]), g.y(m.y[i - 1])], b = [g.x(m.x[i]), g.y(m.y[i])], n = Math.ceil(Math.abs(b[0] - a[0]) / 6) || 1; for (let j = 0; j < n; j++) path.push([lerp(a[0], b[0], j / n), lerp(a[1], b[1], j / n)]); }
+      const clear = (b) => !path.some(([x, y]) => x > b[0] && x < b[2] && y > b[1] - 2 && y < b[3] + 2);
       items.forEach((t, k) => {
         const w = ctx.measureText(t.text).width; let best = null;
-        for (const [dx, dy, side] of spots) {
+        for (const free of path.length ? [true, false] : [false]) for (const [dx, dy, side] of spots) { // first the places that leave the main line in sight
+          if (best) break;
           const x = side > 0 ? t.x + dx : t.x + dx - w, b = [x - 2, t.y + dy - 7, x + w + 2, t.y + dy + 7];
           if (b[0] < g.L || b[2] > g.W || b[1] < g.T || b[3] > g.B) continue;
-          if (!placed.some((q) => hit(q, b)) && !dots.some((q, i) => i !== k && hit(q, b))) { best = b; break; }
+          if (!placed.some((q) => hit(q, b)) && !dots.some((q, i) => i !== k && hit(q, b)) && (!free || clear(b))) best = b;
         }
         if (!best) return; // the tooltip still names it
         ctx.globalAlpha = t.al; ctx.lineWidth = 3; ctx.strokeStyle = this.css("--surface"); ctx.strokeText(t.text, best[0] + 2, best[1] + 7); ctx.fillStyle = this.css("--ink"); ctx.fillText(t.text, best[0] + 2, best[1] + 7); placed.push(best);
@@ -469,16 +543,16 @@
       ctx.globalAlpha = 1;
     }
     /* The moving front of a reveal: a dot on every named line, and during "Play" the date and values. */
-    paintLead(ctx, g, reveal) {
+    paintLead(ctx, g, front) {
       if (!this.spec.dates) return;
-      const u = lerp(g.x0, g.x1, reveal), i = Math.min(this.spec.dates.length - 1, Math.floor(u));
-      for (const m of this.visible()) if (m.type === "line" && m.name && isNum(m.y[i])) { const c = this.color(m.color), x = g.x(i), y = g.y(m.y[i]); ctx.fillStyle = F.alpha(c, 0.22); ctx.beginPath(); ctx.arc(x, y, 8, 0, 6.2832); ctx.fill(); ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, 6.2832); ctx.fill(); }
+      const at = (f) => Math.min(this.spec.dates.length - 1, Math.floor(lerp(g.x0, g.x1, f))), i = at(front(null));
+      for (const m of this.visible()) { const f = front(m), i = at(f); if (m.type !== "line" || !m.name || f <= 0 || f >= 1 || !isNum(m.y[i])) continue; const c = this.color(m.color), x = g.x(i), y = g.y(m.y[i]); const k = m.lead ? 1.5 : 1; ctx.fillStyle = F.alpha(c, 0.12); ctx.beginPath(); ctx.arc(x, y, 12 * k, 0, 6.2832); ctx.fill(); ctx.fillStyle = F.alpha(c, 0.25); ctx.beginPath(); ctx.arc(x, y, 7 * k, 0, 6.2832); ctx.fill(); ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, 3.2 * k, 0, 6.2832); ctx.fill(); }
       if (this.anim && this.anim.kind === "play" && this.spec.onPlay) this.spec.onPlay(i);
     }
     /* Replays the period from its first day; calling it again stops. */
     play(ms = 12000, done) {
       if (this.anim && this.anim.kind === "play") { const d = this.anim.done; this.anim = null; this.refresh(); if (d) d(); return false; }
-      this.anim = { kind: "play", start: now(), dur: ms, done }; this.prev = null; this.setHover(null); this.loop(); return true;
+      this.settleZoom(); this.anim = { kind: "play", start: now(), dur: ms, done }; this.prev = null; this.setHover(null); this.loop(); return true;
     }
 
     // ............................................................... overlay
@@ -493,9 +567,12 @@
       const h = this.hover;
       if (!h) return;
       if (h.i !== undefined && s.dates) {
-        const x = g.x(h.i); if (x < g.L - 1 || x > g.R + 1) return;
-        ctx.strokeStyle = this.css("--ink-3"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, g.T); ctx.lineTo(Math.round(x) + 0.5, g.B); ctx.stroke();
-        for (const m of this.visible()) if (m.type === "line" && m.name && isNum(m.y[h.i])) this.ring(ctx, x, g.y(m.y[h.i]), this.color(m.color));
+        const u = this.glide === null || this.glide === undefined ? h.i : this.glide, x = g.x(u); if (x < g.L - 1 || x > g.R + 1) return;
+        ctx.fillStyle = F.alpha(this.css("--surface"), 0.5); ctx.fillRect(x, g.T - 7, g.R - x + 6, g.B - g.T + 6); // what comes after the day under the pointer steps back
+        const vg = ctx.createLinearGradient(0, g.T, 0, g.B), vc = this.css("--ink"); vg.addColorStop(0, F.alpha(vc, 0)); vg.addColorStop(0.25, F.alpha(vc, 0.55)); vg.addColorStop(1, F.alpha(vc, 0.55)); ctx.strokeStyle = vg; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, g.T); ctx.lineTo(x, g.B); ctx.stroke();
+        const j = Math.floor(u), f = u - j, val = (m) => { const p = m.y[j], q = m.y[Math.min(m.y.length - 1, j + 1)]; return isNum(p) && isNum(q) ? lerp(p, q, f) : isNum(m.y[h.i]) ? m.y[h.i] : null; }; // the rings slide along the lines
+        for (const m of this.visible()) if (m.type === "line" && m.name) { const v = val(m); if (isNum(v)) this.ring(ctx, x, g.y(v), this.color(m.color), m.lead); }
+        const lead = this.visible().find((m) => m.lead); if (lead && !s.y.hide && isNum(lead.y[h.i])) this.chip(ctx, s.y.chip ? s.y.chip(lead.y[h.i]) : (s.y.tip || s.y.format)(lead.y[h.i]), g.y(val(lead)), g);
         const txt = F.date(s.dates[h.i]); ctx.font = "600 12px " + FONT; const w = ctx.measureText(txt).width + 14, bx = clamp(x - w / 2, 0, g.W - w);
         ctx.fillStyle = this.css("--ink"); ctx.beginPath(); ctx.roundRect(bx, g.B + 3, w, 20, 4); ctx.fill(); ctx.fillStyle = this.css("--surface"); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(txt, bx + 7, g.B + 13.5);
       } else if (h.x !== undefined) {
@@ -503,7 +580,15 @@
         for (const q of h.rings || []) this.ring(ctx, q.x, q.y, this.color(q.color));
       } else if (h.dot) { ctx.strokeStyle = this.css("--ink"); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(h.dot[0], h.dot[1], (h.mark.r || 4) + 5, 0, 6.2832); ctx.stroke(); }
     }
-    ring(ctx, x, y, c) { ctx.fillStyle = this.css("--surface"); ctx.beginPath(); ctx.arc(x, y, 5.5, 0, 6.2832); ctx.fill(); ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, 3.75, 0, 6.2832); ctx.fill(); }
+    ring(ctx, x, y, c, lead) { const k = lead ? 1.3 : 1; if (lead) { ctx.fillStyle = F.alpha(c, 0.2); ctx.beginPath(); ctx.arc(x, y, 12, 0, 6.2832); ctx.fill(); } ctx.fillStyle = this.css("--surface"); ctx.beginPath(); ctx.arc(x, y, 5.5 * k, 0, 6.2832); ctx.fill(); ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, 3.75 * k, 0, 6.2832); ctx.fill(); }
+    /* The value of the portfolio, written on the axis at its height. */
+    chip(ctx, txt, y, g) { ctx.font = "600 12px " + FONT; const w = ctx.measureText(txt).width + 10, x = Math.max(0, g.L - 4 - w); ctx.fillStyle = this.css("--surface"); for (const k of g.yticks) if (Math.abs(k.py - y) < 19) ctx.fillRect(0, k.py - 9, g.L - 2, 18); ctx.fillStyle = this.css("--ink"); ctx.beginPath(); ctx.roundRect(x, y - 9.5, w, 19, 5); ctx.fill(); ctx.fillStyle = this.css("--surface"); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(txt, x + 5, y + 0.5); }
+    /* The cursor runs after the pointer instead of jumping from day to day. */
+    follow() {
+      cancelAnimationFrame(this.chase); const h = this.hover;
+      if (!h || h.i === undefined || F.reducedMotion || this.glide === null || this.glide === undefined) { this.glide = h && h.i !== undefined ? h.i : null; this.paintOver(); return; }
+      const step = () => { const q = this.hover, g = this.geo; if (!q || q.i === undefined || !g) { this.glide = null; return; } const d = q.i - this.glide; if (Math.abs(g.x(q.i) - g.x(this.glide)) < 0.6) this.glide = q.i; else { this.glide += d * 0.42; this.chase = requestAnimationFrame(step); } this.paintOver(); }; step();
+    }
 
     indexOf(date, side) {
       const d = this.spec.dates; let lo = 0, hi = d.length;
@@ -513,20 +598,26 @@
       return d[lo] === date ? lo : lo - 1 >= 0 ? lo - 1 : null;
     }
     setHover(h, quiet) {
-      this.hover = h; this.paintOver();
+      this.hover = h; this.follow();
       if (!h) { this.showTip(null); }
       else if (!quiet) {
         const [px, py] = h.at || [this.geo.x(h.i || 0), this.geo.T + 40];
         this.showTip(h.tip || this.timeTip(h.i), px, py);
       }
-      if (this.opts.time && !quiet) for (const q of plots) if (q !== this && q.opts && q.opts.time && q.geo && q.spec && q.spec.dates) {
-        const i = h && h.i !== undefined ? q.indexOf(this.spec.dates[h.i]) : null; q.hover = i === null ? null : { i }; q.paintOver();
+      if (this.opts.time && !quiet) for (const q of plots) if (q !== this && q.opts && q.opts.time && q.geo && q.spec && q.spec.dates && !q.zooming()) {
+        const i = h && h.i !== undefined ? q.indexOf(this.spec.dates[h.i]) : null; q.hover = i === null ? null : { i }; q.follow();
       }
     }
     timeTip(i) {
       const s = this.spec, rows = this.visible().filter((m) => m.name && m.tip !== false && isNum(m.y && m.y[i])).map((m) => ({ color: m.color, swatch: m.dash ? "dash" : m.type === "line" ? "line" : "box", v: m.y[i], value: (m.tipFormat || s.y.tip || s.y.format)(m.y[i]), name: m.name, strong: m.lead }));
       if (s.tipSort !== false) rows.sort((a, b) => b.v - a.v);
       return { title: F.date(s.dates[i]), rows, note: s.tipNote ? s.tipNote(i) : null };
+    }
+    /* The layer of a stacked chart under the pointer; undefined on the other charts. */
+    bandAt(px, py) {
+      const g = this.geo, layers = this.visible().filter((m) => m.type === "area" && m.edge); if (!layers.length) return undefined;
+      const k = Math.round((px - g.L) / (g.R - g.L) * (K - 1)); if (k < 0 || k >= K) return null;
+      const m = layers.find((q) => { const p = g.marks.get(q.id); return isNum(p.s0[k]) && py <= p.s0[k] && py >= p.s1[k]; }); return m ? m.id : null;
     }
     probeAt(px, py) {
       const g = this.geo, s = this.spec;
@@ -550,6 +641,7 @@
     }
     bind() {
       const h = this.host, on = (n, f, o) => h.addEventListener(n, f, o);
+      for (const n of ["pointerdown", "keydown"]) on(n, () => this.finishZoom(), true);
       on("pointerdown", (e) => {
         if (!this.geo || e.button || this.card.contains(e.target)) return;
         const [x, y] = this.localXY(e); this.pointers.set(e.pointerId, [x, y]); this.closeCard();
@@ -560,7 +652,7 @@
         if (!this.drag.touch || grip) h.setPointerCapture(e.pointerId);
       });
       on("pointermove", (e) => {
-        if (!this.geo || this.card.contains(e.target)) return;
+        if (!this.geo || this.zooming() || this.card.contains(e.target)) return;
         const [x, y] = this.localXY(e), g = this.geo, s = this.spec, d = this.drag;
         if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, [x, y]);
         if (this.pinch && this.pointers.size === 2) {
@@ -577,6 +669,7 @@
         const grip = this.gripAt(x, y), hit = this.probeAt(x, y);
         h.style.cursor = grip ? grip.cursor : hit && hit.datum && s.onClick ? "pointer" : s.dates && s.measure ? "crosshair" : "";
         if (hit || this.hover) this.setHover(hit);
+        const band = this.bandAt(x, y); if (band !== undefined && !this.anim && this.focusId !== band) { this.focusId = band; this.linked = false; this.paint(1); }
       });
       const end = (e) => {
         this.pointers.delete(e.pointerId); if (this.pointers.size < 2 && this.pinch) { this.pinch = null; if (this.spec && this.spec.onGestureEnd) this.spec.onGestureEnd(); }
@@ -588,7 +681,7 @@
         if (!d.moved && e.type === "pointerup" && this.spec.onClick) { const [x, y] = this.localXY(e), hit = this.probeAt(x, y); if (hit && (hit.datum || hit.i !== undefined)) this.spec.onClick(hit); }
       };
       on("pointerup", end); on("pointercancel", end);
-      on("pointerleave", (e) => { if (!this.drag && !this.spot && !this.card.contains(e.relatedTarget)) this.setHover(null); });
+      on("pointerleave", (e) => { if (!this.drag && !this.spot && !this.card.contains(e.relatedTarget)) { this.setHover(null); if (this.focusId && !this.anim) { this.focusId = null; this.paint(1); } } });
       on("dblclick", (e) => { if (this.card.contains(e.target)) return; this.closeCard(); if (this.spec && this.spec.onReset) this.spec.onReset(); else if (this.view) { this.view = null; this.update(this.spec); } });
       on("wheel", (e) => {
         if (!this.geo || !this.spec) return;
@@ -704,7 +797,7 @@
       ctx.lineWidth = 1; for (const k of g.ticks) { const x = Math.round(g.x(k.v)) + 0.5; ctx.strokeStyle = k.v === 0 ? axis : grid; ctx.beginPath(); ctx.moveTo(x, g.T); ctx.lineTo(x, g.B); ctx.stroke(); ctx.fillStyle = ink2; ctx.fillText(k.label, x, g.B + 8); }
       const marks = s.marks.filter((m) => !this.hidden.has(m.id)), bars = marks.filter((m) => m.type === "bar");
       s.rows.forEach((r, i) => {
-        const stag = a && a.kind === "reveal" ? easeOut(clamp(t * 1.7 - i / s.rows.length * 0.7, 0, 1)) : 1;
+        const enter = a && a.kind === "reveal", stag = enter ? easeBack(clamp(t * 1.9 - i / s.rows.length * 0.9, 0, 1)) : 1, shown = enter ? clamp(t * 2.6 - i / s.rows.length * 0.9 - 0.6, 0, 1) : 1;
         const mid = g.T + g.rh * (i + (g.stack ? 0.66 : 0.5));
         ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.font = (r.strong ? "600 " : "") + "13px " + FONT; ctx.fillStyle = r.muted ? ink2 : ink;
         ctx.fillText(r.label, 8, g.stack ? g.T + g.rh * (i + 0.24) : mid);
@@ -715,18 +808,18 @@
           ctx.globalAlpha = this.markAlpha(m) * (m.alpha || 1); const c = this.color(m.colors ? m.colors(i) : m.color);
           if (m.type === "bar") {
             const x = X(m, "values"); if (x === null) continue; const q = bars.indexOf(m), y = mid - (bars.length * (bh + 2) - 2) / 2 + q * (bh + 2), pos = x >= g.zero;
-            ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(Math.min(x, g.zero), y, Math.max(1.5, Math.abs(x - g.zero)), bh, pos ? [0, 4, 4, 0] : [4, 0, 0, 4]); ctx.fill(); if (q === 0) end = x;
+            const bg = ctx.createLinearGradient(g.zero, 0, x === g.zero ? x + 1 : x, 0); bg.addColorStop(0, F.alpha(c, 0.55)); bg.addColorStop(1, c); ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(Math.min(x, g.zero), y, Math.max(1.5, Math.abs(x - g.zero)), bh, pos ? [0, 4, 4, 0] : [4, 0, 0, 4]); ctx.fill(); if (q === 0) end = x;
             if (s.drag && s.drag.mark === m.id) { ctx.globalAlpha = this.markAlpha(m); ctx.fillStyle = surf; ctx.beginPath(); ctx.roundRect(x - 5, y - 3, 10, bh + 6, 5); ctx.fill(); ctx.fillStyle = ink; ctx.beginPath(); ctx.roundRect(x - 3, y - 1, 6, bh + 2, 3); ctx.fill(); }
           } else if (m.type === "interval") {
             const xa = X(m, "lo"), xb = X(m, "hi"); if (xa === null) continue; ctx.fillStyle = F.alpha(c, 0.3); ctx.beginPath(); ctx.roundRect(xa, mid - 5, Math.max(2, xb - xa), 10, 5); ctx.fill();
           } else if (m.type === "link") {
             const xa = X(m, "lo"), xb = X(m, "hi"); if (xa === null) continue; ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xa, mid); ctx.lineTo(xb, mid); ctx.stroke();
           } else if (m.type === "point") {
-            const x = X(m, "values"); if (x === null) continue; ctx.fillStyle = surf; ctx.beginPath(); ctx.arc(x, mid, 7, 0, 6.2832); ctx.fill(); ctx.beginPath(); ctx.arc(x, mid, 5, 0, 6.2832); if (m.hollow) { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.stroke(); } else { ctx.fillStyle = c; ctx.fill(); }
+            const x = X(m, "values"); if (x === null) continue; ctx.fillStyle = surf; ctx.beginPath(); ctx.arc(x, mid, 7.5, 0, 6.2832); ctx.fill(); ctx.beginPath(); ctx.arc(x, mid, 5.5, 0, 6.2832); if (m.hollow) { ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.stroke(); } else { ctx.fillStyle = c; ctx.fill(); }
           }
         }
         ctx.globalAlpha = 1;
-        if (s.value) { const txt = s.value(i); ctx.font = "600 13px " + FONT; ctx.fillStyle = txt === T("n/a") ? ink2 : ink; ctx.textAlign = "right"; ctx.fillText(txt, g.W - 8, mid); }
+        if (s.value) { const txt = s.value(i); ctx.globalAlpha = shown; ctx.font = "600 13px " + FONT; ctx.fillStyle = txt === T("n/a") ? ink2 : ink; ctx.textAlign = "right"; ctx.fillText(txt, g.W - 8, mid); ctx.globalAlpha = 1; }
         else if (end === null && bars.length) { ctx.font = "12px " + FONT; ctx.fillStyle = ink2; ctx.fillText(T("no prices"), g.zero + 6, mid); }
       });
       for (const v of s.vlines || []) { const x = g.x(v.value); ctx.strokeStyle = ink2; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(x, g.T); ctx.lineTo(x, g.B); ctx.stroke(); ctx.setLineDash([]); }
@@ -783,7 +876,7 @@
       });
     }
     setData(data) { // {dates, values, events: [{name, start, end}]}
-      const old = this.pts; this.data = data; this.layout(true);
+      const old = this.pts; this.data = data; this.shown = null; cancelAnimationFrame(this.trip); this.layout(true);
       if (old && !F.reducedMotion) { const t0 = now(), step = () => { const t = clamp((now() - t0) / MORPH, 0, 1); this.paint(old, easeOut(t)); if (t < 1) this.raf = requestAnimationFrame(step); }; cancelAnimationFrame(this.raf); step(); }
       else this.paint();
     }
@@ -805,11 +898,16 @@
       });
       if (!quiet) this.paint(); if (this.range) this.place();
     }
-    set(range) { this.range = range; this.place(); this.paint(); }
+    /* glide: the window travels to its new dates together with the charts. */
+    set(range, glide) {
+      const from = this.shown || range; this.range = range; cancelAnimationFrame(this.trip);
+      if (!glide || F.reducedMotion || (from[0] === range[0] && from[1] === range[1])) { this.shown = range; this.place(); this.paint(); return; }
+      const t0 = now(), step = () => { const t = clamp((now() - t0) / ZOOM, 0, 1), e = zoomStep(Math.max(1, from[1] - from[0]), range[1] - range[0], easeInOut(t)); this.shown = t < 1 ? [lerp(from[0], range[0], e), lerp(from[1], range[1], e)] : range; this.place(); this.paint(); if (t < 1) this.trip = requestAnimationFrame(step); }; step();
+    }
     place() {
-      const W = this.host.clientWidth, x = (i) => i / (this.n - 1) * W, [a, b] = this.range, d = this.data.dates;
+      const W = this.host.clientWidth, x = (i) => i / (this.n - 1) * W, [a, b] = this.shown || this.range, d = this.data.dates;
       this.win.style.left = x(a) + "px"; this.win.style.width = Math.max(2, x(b) - x(a)) + "px"; this.h0.style.left = x(a) + "px"; this.h1.style.left = x(b) + "px";
-      for (const [h, i] of [[this.h0, a], [this.h1, b]]) { h.setAttribute("aria-valuemin", 0); h.setAttribute("aria-valuemax", this.n - 1); h.setAttribute("aria-valuenow", i); h.setAttribute("aria-valuetext", F.date(d[i])); }
+      for (const [h, i] of [[this.h0, this.range[0]], [this.h1, this.range[1]]]) { h.setAttribute("aria-valuemin", 0); h.setAttribute("aria-valuemax", this.n - 1); h.setAttribute("aria-valuenow", i); h.setAttribute("aria-valuetext", F.date(d[i])); }
     }
     refresh() { if (this.data) this.paint(); }
     paint(old, t = 1) {
@@ -821,7 +919,7 @@
       const path = (close) => { ctx.beginPath(); for (let k = 0; k < M; k++) ctx[k ? "lineTo" : "moveTo"](k / (M - 1) * W, y(k)); if (close) { ctx.lineTo(W, this.bottom); ctx.lineTo(0, this.bottom); ctx.closePath(); } };
       const draw = (col, fa, la) => { path(true); ctx.fillStyle = F.alpha(col, fa); ctx.fill(); path(); ctx.strokeStyle = F.alpha(col, la); ctx.lineWidth = 1.5; ctx.lineJoin = "round"; ctx.stroke(); };
       draw(css("--ink-3"), 0.12, 0.6);
-      const [a, b] = this.range, xa = a / (this.n - 1) * W, xb = b / (this.n - 1) * W;
+      const [a, b] = this.shown || this.range, xa = a / (this.n - 1) * W, xb = b / (this.n - 1) * W;
       ctx.save(); ctx.beginPath(); ctx.rect(xa, 0, xb - xa, H); ctx.clip(); draw(css("--ink"), 0.16, 1); ctx.restore();
       ctx.font = "11px " + FONT; ctx.fillStyle = css("--ink-2"); ctx.textBaseline = "bottom"; ctx.textAlign = "left"; let last = -99;
       for (const k of dateTicks(this.data.dates, W * 1.25)) { const x = k.i / (this.n - 1) * W, w = ctx.measureText(k.label).width; if (x < last + 10 || x + w > W) continue; ctx.fillText(k.label, x, H - 2); last = x + w; }

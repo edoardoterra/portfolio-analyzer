@@ -46,7 +46,7 @@ def first_argument(text: str, start: int) -> str:
 
 def source_texts() -> set[str]:
     keys = set()
-    for name in ("kit", "app", "sections", "format", "guide"):
+    for name in ("kit", "app", "sections", "format", "guide", "gaps"):
         code = (JS / f"{name}.js").read_text(encoding="utf-8")
         for m in re.finditer(r"(?<!\w)(?:T|I\.rich)\(", code):
             arg = first_argument(code, m.end())
