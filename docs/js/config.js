@@ -11,6 +11,8 @@ window.PA_CONFIG = {
   /* Other words people search for (without accents). */
   also: { GOOGL: "google youtube", META: "facebook instagram whatsapp", GLD: "oro or", IAU: "oro or", "4GLD.DE": "oro or", SLV: "argento argent", USO: "petrolio petrole oil", "MC.PA": "louis vuitton dior fendi", "OR.PA": "loreal",
     "STLAM.MI": "fiat peugeot jeep", "AZN.L": "astra", BIL: "cash liquidita liquidites", ACWI: "world mondo monde", VT: "mondo monde", "EUNL.DE": "mondo monde", SPY: "sp500", VOO: "sp500", "SXR8.DE": "sp500", "^GSPC": "sp500 spx" },
+  /* What the usual benchmarks are, in plain words (simple view). */
+  plain: { ACWI: "world shares", VT: "world shares", "VWCE.DE": "world shares", "EUNL.DE": "world shares", SPY: "large US companies", VOO: "large US companies", "SXR8.DE": "large US companies", "^GSPC": "large US companies", "FTSEMIB.MI": "large Italian companies", "^STOXX50E": "large European companies", GLD: "gold" },
   /* Well-known mixes to start from. */
   examples: [
     { name: "Classic 60/40", weights: { SPY: 60, IEF: 40 } },

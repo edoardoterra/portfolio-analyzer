@@ -164,7 +164,7 @@
       for (const m of items) {
         const off = this.hidden.has(m.id);
         const sw = el("i", { class: "sw " + (m.swatch || (m.type === "line" ? (m.dash ? "dash" : "line") : m.type === "dots" || m.type === "point" ? "dot" : "box")), style: "--c:" + this.color(m.color) + (m.opacity && m.opacity < 0.5 ? ";opacity:" + Math.min(1, m.opacity * 2.6) : "") });
-        box.append(el("button", { type: "button", class: "chip", "aria-pressed": String(!off), title: T(off ? "Show {name}" : "Hide {name}", { name: m.name }),
+        box.append(el("button", { type: "button", class: "chip" + (m.lead ? " lead" : ""), "aria-pressed": String(!off), title: T(off ? "Show {name}" : "Hide {name}", { name: m.name }),
           onclick: () => { this.settleZoom(); if (off) this.hidden.delete(m.id); else this.hidden.add(m.id); this.focusId = null; this.update(this.spec, "morph"); },
           onpointerenter: (e) => { if (e.pointerType === "mouse" && !off) { this.focusId = m.id; this.linked = false; this.paint(1); } },
           onpointerleave: () => { if (this.focusId) { this.focusId = null; this.paint(1); } } }, [sw, m.name]));
@@ -693,6 +693,13 @@
         else this.gesture(1, 0.5, (e.deltaX || e.deltaY) / (g.R - g.L));
         clearTimeout(this.wheelEnd); this.wheelEnd = setTimeout(() => { if (s.onGestureEnd) s.onGestureEnd(); }, 160);
       }, { passive: false });
+      // the trackpad of a Mac in Safari speaks its own language for a pinch; fingers on a screen are already handled above
+      let pinch = 1; on("gesturestart", (e) => { if (this.pointers.size) return; e.preventDefault(); pinch = 1; });
+      on("gesturechange", (e) => {
+        const s = this.spec, g = this.geo; if (this.pointers.size || !g || !s || !(s.dates && s.onGesture) && !s.pan2d) return;
+        e.preventDefault(); const [x, y] = this.localXY(e), k = pinch / e.scale; pinch = e.scale; if (s.pan2d) this.zoom2d(k, x, y); else this.gesture(k, clamp((x - g.L) / (g.R - g.L), 0, 1), 0);
+      });
+      on("gestureend", (e) => { if (this.pointers.size) return; e.preventDefault(); if (this.spec && this.spec.onGestureEnd) this.spec.onGestureEnd(); });
       on("keydown", (e) => this.key(e));
       on("focus", () => { if (this.host.matches(":focus-visible") && this.spec && this.spec.dates && !this.hover) this.keyHover(this.spec.dates.length - 1); });
       on("blur", () => { if (this.hover) this.setHover(null); });

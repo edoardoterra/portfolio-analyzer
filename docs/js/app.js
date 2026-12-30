@@ -20,6 +20,10 @@
   const TABS = ["overview", "risk", "optimize", "backtest", "stress", "factors", "projection", "holdings", "details"];
   const PERIODS = { "1Y": 1, "3Y": 3, "5Y": 5, "10Y": 10, "20Y": 20, MAX: 0 };
   const MIN_DAYS = 20;
+  /* Two views of the same page. The simple one leaves out what needs a finance course (class "adv" in index.html). */
+  const SIMPLE_TABS = ["overview", "risk", "stress", "projection"];
+  const simple = () => document.documentElement.dataset.view === "simple", tabsNow = () => (simple() ? SIMPLE_TABS : TABS);
+  const phone = () => matchMedia("(max-width: 700px)").matches; // one part of the page at a time, with a bar at the bottom
 
   const state = {
     mode: "loading", // live | file | sample
@@ -131,6 +135,7 @@
     if (h.has("cov")) out.estimator = h.get("cov") === "sample" ? "sample" : "ledoit_wolf";
     n("a", AMOUNT[0], AMOUNT[1], "amount"); n("y", 1, 20, "years"); n("mo", 0, AMOUNT[1], "monthly"); if (h.get("i") === "1") out.real = true; n("g", 1, 1e12, "goal");
     if (h.get("l") in I.LANGS) out.lang = h.get("l");
+    if (h.get("x") === "1" || h.get("cmp") || (out.tab && !SIMPLE_TABS.includes(out.tab)) || out.view === "relative") out.full = true; // a link to something that only the full view has
     return out;
   }
   function writeHash() {
@@ -140,13 +145,13 @@
     let q = `p=${mix(w)}&b=${state.benchmark}&c=${state.base || "local"}&r=${state.period === "custom" ? state.start + "_" + state.end : state.period}&rb=${state.rebalance}&rf=${Math.round(state.rf * 1e4) / 100}` +
       `&v=${Math.round(state.level * 100)}&w=${state.window}&cap=${Math.round(state.cap * 100)}&cov=${state.estimator === "sample" ? "sample" : "lw"}&s=${state.view}&t=${state.tab}`;
     if (state.amount !== 10000) q += "&a=" + state.amount; if (state.mc.years !== 10) q += "&y=" + state.mc.years; if (state.monthly) q += "&mo=" + state.monthly; if (state.real) q += "&i=1"; if (state.mc.goal) q += "&g=" + state.mc.goal;
-    if (state.compare) q += "&cmp=" + mix(state.compare);
+    if (state.compare) q += "&cmp=" + mix(state.compare); if (!simple()) q += "&x=1";
     if (location.hash.slice(1) !== q) history.replaceState(null, "", "#" + q);
   }
 
   // -------------------------------------------------------------- startup
   function start() {
-    const hs = readHash();
+    const hs = readHash(); document.documentElement.dataset.view = hs.full || F.store.get("pa-view") === "full" ? "full" : "simple";
     I.set(hs.lang || I.preferred(F.store.get("pa-lang"))).then(() => {
       stage = new Kit.Plot($("chart-growth"), { time: true, legend: $("legend-growth") });
       timeline = new Kit.Timeline($("timeline"), { onInput: (r) => setRange(r, true), onChange: () => settle(), onEvent: (ev) => showDates(ev.start, ev.end) });
@@ -227,7 +232,7 @@
   function remember() { if (settled) { periodHistory.push(settled); if (periodHistory.length > 30) periodHistory.shift(); } }
   function setRange([a, b], live) { const d = dataset.data.dates; state.period = "custom"; state.start = d[a]; state.end = d[b]; if (live) liveCompute(); else { remember(); compute("morph"); } }
   function settle() { remember(); compute("none"); }
-  function showDates(from, to) { const d = dataset.data.dates; let a = Math.max(0, Math.min(d.length - 1, lowerBound(d, from))), b = lowerBound(d, to); if (b >= d.length || d[b] > to) b--; if (b - a < MIN_DAYS) b = Math.min(d.length - 1, a + MIN_DAYS); setRange([a, b]); $("stage-chart").scrollIntoView({ block: "nearest", behavior: F.reducedMotion ? "auto" : "smooth" }); }
+  function showDates(from, to) { if (phone()) goTo("chart"); const d = dataset.data.dates; let a = Math.max(0, Math.min(d.length - 1, lowerBound(d, from))), b = lowerBound(d, to); if (b >= d.length || d[b] > to) b--; if (b - a < MIN_DAYS) b = Math.min(d.length - 1, a + MIN_DAYS); setRange([a, b]); $("stage-chart").scrollIntoView({ block: "nearest", behavior: F.reducedMotion ? "auto" : "smooth" }); }
   function setPeriod(p) { remember(); state.period = p; compute("morph"); const g = shortHistory(); if (g) toast(T("{asset} has prices only from {month}", { asset: g.asset, month: F.month(g.from) })); }
   /* The asset that keeps the analysis from going back as far as asked, if there is one. */
   function shortHistory(years) {
@@ -330,9 +335,29 @@
     for (const c of chartsIn(tab)) c.loading(true);
     requestAnimationFrame(() => setTimeout(() => { if (state.tab === tab && last && rendered[tab] !== renderVersion) renderTab(tab, "reveal"); }, 0));
   }
+  /* From one view to the other: same mix, same dates, more or less of the page. */
+  function setView(v) {
+    F.store.set("pa-view", v); if (v === document.documentElement.dataset.view) return; Guide.close();
+    smoothly(() => {
+      document.documentElement.dataset.view = v; if (v === "simple") { state.log = $("log-scale").checked = false; if (state.view === "relative") state.view = "growth"; }
+      viewTexts(); if (!last) return; if (!tabsNow().includes(state.tab)) state.tab = "overview"; showTab(state.tab, true); render("none"); fitStage(); writeHash();
+    });
+  }
+  /* Titles that have a plainer version for the simple view. */
+  function viewTexts() {
+    for (const n of document.querySelectorAll("[data-simple]")) n.textContent = T(simple() ? n.dataset.simple : n._t);
+    for (const b of document.querySelectorAll(".views [data-view-mode]")) b.setAttribute("aria-pressed", String(b.dataset.viewMode === document.documentElement.dataset.view));
+  }
+  /* On a phone the page has three parts, one at a time; each keeps its own scroll. */
+  const places = {};
+  function goTo(part) {
+    const b = document.body, was = b.dataset.screen; if (was === part) { scrollTo({ top: 0, behavior: F.reducedMotion ? "auto" : "smooth" }); return; } Guide.close(); closePopover();
+    places[was] = scrollY; b.dataset.screen = part; for (const n of $("dock").children) if (n.dataset.go === part) n.setAttribute("aria-current", "page"); else n.removeAttribute("aria-current");
+    scrollTo(0, part === "chart" ? 0 : places[part] || 0); if (last) renderSentence();
+  }
   function showTab(tab, quiet) {
     if (tab !== state.tab) Guide.close();
-    state.tab = TABS.includes(tab) ? tab : "overview";
+    state.tab = tabsNow().includes(tab) ? tab : "overview";
     for (const t of TABS) { const on = t === state.tab, b = $("tabbtn-" + t); $("tab-" + t).hidden = !on; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; if (on) { const box = $("tabs"); box.scrollLeft = b.offsetLeft - (box.clientWidth - b.offsetWidth) / 2; } }
     if (!quiet) writeHash();
     if (rendered[state.tab] !== renderVersion) openTab(state.tab);
@@ -357,6 +382,16 @@
     if (!(v > 0) || v === state.amount) { $("mc-amount").value = $("plan-amount").value = state.amount; return; }
     state.amount = Math.min(AMOUNT[1], Math.max(AMOUNT[0], v)); $("mc-amount").value = $("plan-amount").value = state.amount; planChanged();
   }
+  /* In the simple view a well-known benchmark is called by what it is. */
+  function benchLabel() { const n = last.benchmarkName, plain = simple() && CFG.plain[n]; return plain ? T(plain) + " (" + n.replace(/^\^/, "") + ")" : n; }
+  const capital = (t) => t[0].toUpperCase() + t.slice(1);
+  /* On a phone: the result in two lines and a small chart, always in sight while the mix changes. */
+  function renderMini(m, p, short) {
+    $("mini-value").textContent = cash(m.final); const q = last.before, d = q ? m.final - moneyOf(q.returns, q.summary).final : 0, c = $("mini-change");
+    c.textContent = Math.abs(d) >= 1 ? (d > 0 ? "+" : "") + cash(d) : ""; c.className = "chg " + (d > 0 ? "up" : "down");
+    $("mini-text").textContent = T(short ? "{ret} in total, worst fall {fall}" : "{ret} a year, worst fall {fall}", { ret: F.signed(short ? m.total : m.cagr, 1), fall: pct(p.max_drawdown, 1) });
+    $("mini-undo").hidden = !mixHistory.length; if (!phone()) return; const v = m.value, n = 90, step = (v.length - 1) / (n - 1), cv = $("mini-spark"); requestAnimationFrame(() => { if (cv.clientWidth) Kit.spark(cv, Array.from({ length: n }, (_, i) => v[Math.round(i * step)]), F.cssVar(cv, "--ink")); });
+  }
   function renderSentence(force) {
     const h = $("hero-sentence"); if (!force && h.querySelector("input")) return; // being edited
     const r = last.report, p = r.summary.Portfolio, days = F.daysBetween(r.period.start, r.period.end), short = days < 330, b = (text) => el("b", { text });
@@ -375,15 +410,16 @@
       parts.push(...I.rich(l ? (gain >= 0 ? "In today's money you paid in {paid} and gained {gain}: {ret} a year." : "In today's money you paid in {paid} and lost {gain}: {ret} a year.") : (gain >= 0 ? "You paid in {paid} and gained {gain}: {ret} a year." : "You paid in {paid} and lost {gain}: {ret} a year."), more), " ");
     }
     if (d.max_drawdown < -0.0005) parts.push(...I.rich(d.recovery ? "The worst fall was {fall}, recovered in {time}." : "The worst fall was {fall}, not recovered yet.", { fall: b(pct(-d.max_drawdown, 1)), time: d.recovery ? F.span(F.daysBetween(d.trough, d.recovery)) : "" }), " ");
-    if (last.benchmarkSummary) parts.push(...I.rich(plan ? (now ? "The same plan in {bench} would be worth {value}." : "The same plan in {bench} would have become {value}.") : now ? "The same money in {bench} would be worth {value}." : "The same money in {bench} would have become {value}.", { bench: last.benchmarkName, value: b(cash(moneyOf(r._series.benchmarkReturns, last.benchmarkSummary).final)) }));
+    if (last.benchmarkSummary) parts.push(...I.rich(plan ? (now ? "The same plan in {bench} would be worth {value}." : "The same plan in {bench} would have become {value}.") : now ? "The same money in {bench} would be worth {value}." : "The same money in {bench} would have become {value}.", { bench: benchLabel(), value: b(cash(moneyOf(r._series.benchmarkReturns, last.benchmarkSummary).final)) }));
     h.textContent = ""; h.append(...parts);
     // the chart below must not jump while a slider moves: the headline can grow, and shrinks again only with a new period or width
     const place = [innerWidth, r.period.start, r.period.end, I.lang(), plan, !!l].join(); if (h._place !== place) { h._place = place; h.style.minHeight = ""; } h.style.minHeight = h.offsetHeight + "px";
+    renderMini(m, p, short);
     value._v = h._value; h._value = m.final; roll(value, m.final, cash, live); // the value counts up to the new one, once the lines are measured
     // the small print next to the period
-    const notes = [T("{n} daily returns", { n: F.count(r.period.observations) })], cut = shortHistory();
+    const notes = simple() ? [] : [T("{n} daily returns", { n: F.count(r.period.observations) })], cut = shortHistory();
     if (l) notes.push(T("in today's money, with consumer prices of the OECD to {month}", { month: F.month(inflation.series[dataset.base].last + "-15") }));
-    const fd = dataset.firstDates; if (fd && !cut) { const late = state.symbols.reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); if (late && fd[late] > "2000-12-31") notes.push(T("history starts with {asset} in {month}", { asset: late, month: F.month(fd[late]) })); }
+    const fd = dataset.firstDates; if (fd && !cut && !simple()) { const late = state.symbols.reduce((x, s) => (!x || fd[s] > fd[x] ? s : x), null); if (late && fd[late] > "2000-12-31") notes.push(T("history starts with {asset} in {month}", { asset: late, month: F.month(fd[late]) })); }
     if (state.benchmark && !last.benchmarkName && fd) notes.push(T("no comparison: {bench} starts in {month}", { bench: state.benchmark, month: F.month(fd[state.benchmark]) }));
     if (last.benchmarkName && isPriceIndex(last.benchmarkName)) notes.push(T("{bench} leaves out dividends", { bench: last.benchmarkName }));
     const line = $("period-note"); line.textContent = notes.join(", ");
@@ -487,7 +523,13 @@
   // The eight numbers under the display, each with the benchmark's own.
   function kpiSpecs() {
     const r = last.report, p = r.summary.Portfolio, b = last.benchmarkSummary, short = F.daysBetween(r.period.start, r.period.end) < 330, lv = Math.round(state.level * 100), bench = last.benchmarkName;
-    const vs = (v) => (b ? bench + " " + v : null), real = !!last.level, own = moneyOf(r._series.returns, p), other = b && moneyOf(r._series.benchmarkReturns, b);
+    const vs = (v) => (b ? bench + " " + v : null), real = !!last.level, own = moneyOf(r._series.returns, p), other = b && moneyOf(r._series.benchmarkReturns, b), d = r.drawdown;
+    if (simple()) return [ // four numbers, in words anybody uses
+      short ? ["total_return", T("Total return"), own.total, (v) => F.signed(v, 1), b ? capital(benchLabel()) + ": " + F.signed(other.total, 1) : null, T("Less than a year, so not annualized")] : ["cagr", T("Return a year"), own.cagr, (v) => F.signed(v, 1), b ? capital(benchLabel()) + ": " + F.signed(other.cagr, 1) : null, T("Total {ret}", { ret: pct(own.total, 1) })],
+      ["max_drawdown", T("Worst fall"), p.max_drawdown, (v) => pct(v, 1), d.max_drawdown < -0.0005 ? (d.recovery ? T("{month}, recovered in {time}", { month: F.month(d.trough), time: F.span(F.daysBetween(d.trough, d.recovery)) }) : T("{month}, not recovered yet", { month: F.month(d.trough) })) : null, ""],
+      ["var_historical", T("On a bad day"), -p.var_historical * state.amount, cash, T("or worse, one day in {n}, on {amount}", { n: Math.round(1 / (1 - state.level)), amount: cash(state.amount) }), ""],
+      ["volatility", T("In a normal year"), p.volatility, (v) => F.signed(p.cagr - v, 0) + " / " + F.signed(p.cagr + v, 0), T("two years out of three, if the future is like the past"), ""]
+    ];
     const list = [
       short ? ["total_return", real ? T("Real total return") : T("Total return"), own.total, (v) => pct(v), vs(b && pct(other.total)), T("Less than a year, so not annualized")] : ["cagr", real ? T("Real return") : T("Return a year"), own.cagr, (v) => pct(v), vs(b && pct(other.cagr)), T("Total {ret}", { ret: pct(own.total, 1) })],
       ["volatility", T("Volatility"), p.volatility, (v) => pct(v), vs(b && pct(b.volatility)), T("a year")],
@@ -612,7 +654,7 @@
     const pick = (i) => { const a = items[i]; if (!a) return; input.value = ""; close(); addAsset(a.symbol); };
     const nothing = () => { const raw = input.value.trim(), like = items.slice(0, 3); if (!raw) return; input.value = ""; close(); Gaps.unknown(raw, like); };
     const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(), text = (a) => fold(a.name + " " + (CFG.also[a.symbol] || "")), kinds = (a) => [fold(a.category), fold(T(a.category))];
-    /* Is what was typed the ticker of an asset on file, or the start of a word of its name? "BA" is Boeing, not Bank of America. */
+    /* Is what was typed the ticker of an asset on file, or the start of a word of its name? "AA" is Alcoa, not Apple. */
     const known = (q) => universe().some((a) => { const s = a.symbol.toLowerCase().replace(/^\^/, ""); return s === q || s.split(/[.=-]/)[0] === q || a.symbol.toLowerCase() === q || (q.length > 2 && [text(a), ...kinds(a)].some((w) => (" " + w.replace(/[(),./]+/g, " ")).includes(" " + q))); });
     const show = () => {
       const q = fold(input.value.trim()), all = universe().filter((a) => !state.symbols.includes(a.symbol)); list.textContent = "";
@@ -695,7 +737,7 @@
   function translated() { // after a language change
     for (const b of $("langs").children) b.setAttribute("aria-pressed", String(b.dataset.lang === I.lang()));
     I.applyStatic(); for (const b of document.querySelectorAll("[data-years]")) { const n = +b.dataset.years; const text = n === 1 ? T("1 year") : T("{n} years", { n }); b.setAttribute("aria-label", text); b.replaceChildren(el("span", { class: "long", text }), el("span", { class: "short", text: T("{n}y", { n }) })); }
-    fillInfo(); renderMethodology(); closePopover(); if (noticeKey) $("notice").textContent = T(noticeKey); S.translated();
+    viewTexts(); fillInfo(); renderMethodology(); closePopover(); if (noticeKey) $("notice").textContent = T(noticeKey); S.translated();
   }
   function setLang(code) {
     F.store.set("pa-lang", code);
@@ -720,6 +762,9 @@
     new IntersectionObserver((list) => { $("to-mix").hidden = list[list.length - 1].isIntersecting; }).observe($("stage")); // the last entry is the current one
     new IntersectionObserver((list) => { $("change").classList.toggle("away", list[list.length - 1].intersectionRatio < 0.35); }, { threshold: [0, 0.35, 0.7] }).observe(stage.host); // then it follows the reader
     on("base-currency", setBase);
+    for (const b of document.querySelectorAll("[data-view-mode]")) b.addEventListener("click", () => { const up = b.closest(".deeper"); setView(b.dataset.viewMode); if (up) $("tabs").scrollIntoView({ block: "start" }); });
+    for (const b of $("dock").children) b.addEventListener("click", () => goTo(b.dataset.go));
+    document.querySelector(".skip").addEventListener("click", () => { if (phone()) goTo("analysis"); });
     $("refresh").addEventListener("click", refresh);
     on("plan-amount", (v) => setAmount(Number(v) || 0)); on("plan-monthly", setMonthly); $("real-money").addEventListener("change", (e) => setReal(e.target.checked));
     on("benchmark", (v) => { state.benchmark = v; if (state.mode === "live") loadDataset("morph"); else compute("morph"); });
@@ -736,14 +781,14 @@
     for (const id of ["start", "end"]) $(id).addEventListener("change", () => { if (!$(id).value || !dataset) return; remember(); state.period = "custom"; state.start = $("start").value; state.end = $("end").value; if (state.start >= state.end) { if (id === "start") state.end = dataset.data.dates[dataset.data.dates.length - 1]; else state.start = dataset.data.dates[0]; } compute("morph"); });
     $("period-back").addEventListener("click", () => { const p = periodHistory.pop(); if (!p) return; Object.assign(state, p); settled = null; compute("morph"); });
     for (const b of document.querySelectorAll("[data-preset]")) b.addEventListener("click", () => { if (!last) return; const k = b.dataset.preset, n = state.symbols.length; const w = k === "equal_weight" ? Object.fromEntries(state.symbols.map((s) => [s, 1 / n])) : last.report.optimal[k].weights; markPreset(k); setWeights(w, T("Loaded: {name}", { name: b.textContent })); });
-    $("mix-undo").addEventListener("click", undoMix); $("change-undo").addEventListener("click", undoMix); $("change-close").addEventListener("click", endChange);
+    $("mix-undo").addEventListener("click", undoMix); $("mini-undo").addEventListener("click", undoMix); $("change-undo").addEventListener("click", undoMix); $("change-close").addEventListener("click", endChange);
     $("weights-fix").addEventListener("click", () => { rememberMix(); glide(state.weights); });
     stage.host.append($("change")); for (const ev of ["pointerdown", "pointermove", "pointerup", "dblclick"]) $("change").addEventListener(ev, (e) => { e.stopPropagation(); if (ev === "pointermove") stage.setHover(null); });
     document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !(e.target.matches("input:not([type=range]), textarea, select")) && mixHistory.length) { e.preventDefault(); undoMix(); } });
     $("guide-growth").addEventListener("click", () => Guide.start("chart-growth", $("guide-growth")));
     $("pin-portfolio").addEventListener("click", () => { state.compare = Object.fromEntries(state.symbols.map((s) => [s, state.weights[s]])); toast(T("Pinned. Change the weights and both mixes stay on the chart.")); loadDataset("morph"); });
     $("unpin-portfolio").addEventListener("click", unpin);
-    for (const b of document.querySelectorAll("#tabs [role=tab]")) { b.addEventListener("click", () => { showTab(b.dataset.tab); tabsToTop(); }); b.addEventListener("keydown", (e) => { const i = TABS.indexOf(b.dataset.tab), k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key]; if (k === undefined) return; e.preventDefault(); const t = TABS[(k + TABS.length) % TABS.length]; showTab(t); $("tabbtn-" + t).focus(); }); }
+    for (const b of document.querySelectorAll("#tabs [role=tab]")) { b.addEventListener("click", () => { showTab(b.dataset.tab); tabsToTop(); }); b.addEventListener("keydown", (e) => { const L_ = tabsNow(), i = L_.indexOf(b.dataset.tab), k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: L_.length - 1 }[e.key]; if (k === undefined) return; e.preventDefault(); const t = L_[(k + L_.length) % L_.length]; showTab(t); $("tabbtn-" + t).focus(); }); }
     $("share").addEventListener("click", () => { writeHash(); const url = location.href + "&l=" + I.lang(); if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast(T("Link copied. It opens this mix, with these dates and settings.")), () => toast(url)); else toast(url); });
     $("table-close").addEventListener("click", () => $("table-dialog").close()); $("table-dialog").addEventListener("click", (e) => { if (e.target === $("table-dialog")) $("table-dialog").close(); });
     $("file-input").addEventListener("change", (e) => { const file = e.target.files[0]; if (!file) return; file.text().then((text) => { useFileData(E.parseCSV(text), file.name, "file"); $("notice").hidden = true; $("dev-banner").hidden = true; toast(T("Loaded: {name}", { name: file.name })); }).catch(showError); e.target.value = ""; });

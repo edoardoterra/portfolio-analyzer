@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, "try/**"]
   pull_request:
 
 permissions:
@@ -61,22 +61,29 @@ jobs:
           name: coverage-badge
           path: badge.json
 
+  # The dashboard in the engines of Chrome and Edge, of Firefox, and of Safari on Mac and iPhone.
   e2e:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    env:
+      E2E_BROWSER: ${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[dev,e2e]" && python -m playwright install --with-deps chromium
+      - run: pip install -e ".[dev,e2e]" && python -m playwright install --with-deps ${{ matrix.browser }}
       - name: Dashboard in a real browser
         run: pytest -m e2e tests/e2e
 
   # Publishes the coverage percentage on the `badges` branch, read by the README badge.
   badge:
     needs: [test]
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write

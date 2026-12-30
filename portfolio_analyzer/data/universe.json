@@ -142,6 +142,34 @@
    "type": "index"
   },
   {
+   "symbol": "^IXIC",
+   "name": "Nasdaq Composite",
+   "category": "Indices",
+   "currency": "USD",
+   "type": "index"
+  },
+  {
+   "symbol": "^IBEX",
+   "name": "IBEX 35",
+   "category": "Indices",
+   "currency": "EUR",
+   "type": "index"
+  },
+  {
+   "symbol": "^AEX",
+   "name": "AEX",
+   "category": "Indices",
+   "currency": "EUR",
+   "type": "index"
+  },
+  {
+   "symbol": "^SSMI",
+   "name": "Swiss Market Index",
+   "category": "Indices",
+   "currency": "CHF",
+   "type": "index"
+  },
+  {
    "symbol": "SPY",
    "name": "SPDR S&P 500 ETF",
    "category": "US ETFs",
@@ -254,6 +282,90 @@
    "type": "etf"
   },
   {
+   "symbol": "IVV",
+   "name": "iShares Core S&P 500 ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "VUG",
+   "name": "Vanguard Growth ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "VTV",
+   "name": "Vanguard Value ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "VYM",
+   "name": "Vanguard High Dividend Yield ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "VIG",
+   "name": "Vanguard Dividend Appreciation ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "JEPI",
+   "name": "JPMorgan Equity Premium Income ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "VXUS",
+   "name": "Vanguard Total International Stock ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "EWI",
+   "name": "iShares MSCI Italy ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "EWG",
+   "name": "iShares MSCI Germany ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "EWU",
+   "name": "iShares MSCI United Kingdom ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "EWZ",
+   "name": "iShares MSCI Brazil ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "FXI",
+   "name": "iShares China Large-Cap ETF",
+   "category": "US ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
    "symbol": "XLK",
    "name": "Technology Select Sector SPDR",
    "category": "Sector ETFs",
@@ -347,6 +459,27 @@
   {
    "symbol": "ICLN",
    "name": "iShares Global Clean Energy ETF",
+   "category": "Sector ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "SOXX",
+   "name": "iShares Semiconductor ETF",
+   "category": "Sector ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "XBI",
+   "name": "SPDR S&P Biotech ETF",
+   "category": "Sector ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "GDX",
+   "name": "VanEck Gold Miners ETF",
    "category": "Sector ETFs",
    "currency": "USD",
    "type": "etf"
@@ -464,6 +597,27 @@
    "type": "etf"
   },
   {
+   "symbol": "VCIT",
+   "name": "Vanguard Intermediate-Term Corporate Bond ETF",
+   "category": "Bond ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "JNK",
+   "name": "SPDR Bloomberg High Yield Bond ETF",
+   "category": "Bond ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "MUB",
+   "name": "iShares National Muni Bond ETF",
+   "category": "Bond ETFs",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
    "symbol": "GLD",
    "name": "SPDR Gold Shares",
    "category": "Real assets",
@@ -501,6 +655,20 @@
   {
    "symbol": "VNQ",
    "name": "Vanguard Real Estate ETF",
+   "category": "Real assets",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "PPLT",
+   "name": "abrdn Physical Platinum Shares ETF",
+   "category": "Real assets",
+   "currency": "USD",
+   "type": "etf"
+  },
+  {
+   "symbol": "CPER",
+   "name": "United States Copper Index Fund",
    "category": "Real assets",
    "currency": "USD",
    "type": "etf"
@@ -564,6 +732,90 @@
   {
    "symbol": "4GLD.DE",
    "name": "Xetra-Gold",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "SWDA.MI",
+   "name": "iShares Core MSCI World UCITS ETF (Milan)",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "VWCE.MI",
+   "name": "Vanguard FTSE All-World UCITS ETF (Milan)",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "CSSPX.MI",
+   "name": "iShares Core S&P 500 UCITS ETF (Milan)",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "EIMI.MI",
+   "name": "iShares Core MSCI EM IMI UCITS ETF (Milan)",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "CSNDX.MI",
+   "name": "iShares Nasdaq 100 UCITS ETF (Milan)",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "SGLD.MI",
+   "name": "Invesco Physical Gold ETC (Milan)",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "EUNA.DE",
+   "name": "iShares Core Global Aggregate Bond UCITS ETF (EUR hedged)",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "XEON.DE",
+   "name": "Xtrackers II EUR Overnight Rate Swap UCITS ETF",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "VAGF.DE",
+   "name": "Vanguard Global Aggregate Bond UCITS ETF (EUR hedged)",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "IUSN.DE",
+   "name": "iShares MSCI World Small Cap UCITS ETF",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "XDEQ.DE",
+   "name": "Xtrackers MSCI World Quality UCITS ETF",
+   "category": "European ETFs",
+   "currency": "EUR",
+   "type": "etf"
+  },
+  {
+   "symbol": "IS3R.DE",
+   "name": "iShares Edge MSCI World Momentum Factor UCITS ETF",
    "category": "European ETFs",
    "currency": "EUR",
    "type": "etf"
@@ -849,6 +1101,370 @@
    "type": "stock"
   },
   {
+   "symbol": "BA",
+   "name": "Boeing",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "T",
+   "name": "AT&T",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "VZ",
+   "name": "Verizon",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "CSCO",
+   "name": "Cisco",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "QCOM",
+   "name": "Qualcomm",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "TXN",
+   "name": "Texas Instruments",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "MU",
+   "name": "Micron Technology",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "AMAT",
+   "name": "Applied Materials",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "PLTR",
+   "name": "Palantir",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "MSTR",
+   "name": "Strategy (MicroStrategy)",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "COIN",
+   "name": "Coinbase",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "UBER",
+   "name": "Uber",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "ABNB",
+   "name": "Airbnb",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "PYPL",
+   "name": "PayPal",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "SHOP",
+   "name": "Shopify",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "SPOT",
+   "name": "Spotify",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "F",
+   "name": "Ford",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "GM",
+   "name": "General Motors",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "CAT",
+   "name": "Caterpillar",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "GE",
+   "name": "GE Aerospace",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "LMT",
+   "name": "Lockheed Martin",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "RTX",
+   "name": "RTX",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "UPS",
+   "name": "UPS",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "SBUX",
+   "name": "Starbucks",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "TGT",
+   "name": "Target",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "LOW",
+   "name": "Lowe's",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "C",
+   "name": "Citigroup",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "WFC",
+   "name": "Wells Fargo",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "MS",
+   "name": "Morgan Stanley",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "BLK",
+   "name": "BlackRock",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "AXP",
+   "name": "American Express",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "TMO",
+   "name": "Thermo Fisher Scientific",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "ABT",
+   "name": "Abbott",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "AMGN",
+   "name": "Amgen",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "NEE",
+   "name": "NextEra Energy",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "COP",
+   "name": "ConocoPhillips",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "LIN",
+   "name": "Linde",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "PM",
+   "name": "Philip Morris",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "MO",
+   "name": "Altria",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "NOW",
+   "name": "ServiceNow",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "PANW",
+   "name": "Palo Alto Networks",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "CRWD",
+   "name": "CrowdStrike",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "ARM",
+   "name": "Arm Holdings (ADR)",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "CMCSA",
+   "name": "Comcast",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "TMUS",
+   "name": "T-Mobile US",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "BKNG",
+   "name": "Booking Holdings",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "HOOD",
+   "name": "Robinhood",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "MRNA",
+   "name": "Moderna",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "LULU",
+   "name": "Lululemon",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "CMG",
+   "name": "Chipotle",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "PDD",
+   "name": "PDD Holdings (ADR)",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
+   "symbol": "NIO",
+   "name": "NIO (ADR)",
+   "category": "US stocks",
+   "currency": "USD",
+   "type": "stock"
+  },
+  {
    "symbol": "ASML.AS",
    "name": "ASML Holding",
    "category": "European stocks",
@@ -996,6 +1612,314 @@
    "type": "stock"
   },
   {
+   "symbol": "BAS.DE",
+   "name": "BASF",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BAYN.DE",
+   "name": "Bayer",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BMW.DE",
+   "name": "BMW",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "MBG.DE",
+   "name": "Mercedes-Benz",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "VOW3.DE",
+   "name": "Volkswagen",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "DBK.DE",
+   "name": "Deutsche Bank",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "DHL.DE",
+   "name": "DHL Group",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "EOAN.DE",
+   "name": "E.ON",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "RWE.DE",
+   "name": "RWE",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "IFX.DE",
+   "name": "Infineon",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "MUV2.DE",
+   "name": "Munich Re",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "ADS.DE",
+   "name": "Adidas",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "RHM.DE",
+   "name": "Rheinmetall",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "AI.PA",
+   "name": "Air Liquide",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BNP.PA",
+   "name": "BNP Paribas",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "CS.PA",
+   "name": "AXA",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "SU.PA",
+   "name": "Schneider Electric",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "DG.PA",
+   "name": "Vinci",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "EL.PA",
+   "name": "EssilorLuxottica",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "KER.PA",
+   "name": "Kering",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BN.PA",
+   "name": "Danone",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "SAF.PA",
+   "name": "Safran",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "GLE.PA",
+   "name": "Société Générale",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "PRX.AS",
+   "name": "Prosus",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "INGA.AS",
+   "name": "ING",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "ADYEN.AS",
+   "name": "Adyen",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "HEIA.AS",
+   "name": "Heineken",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "PHIA.AS",
+   "name": "Philips",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "IBE.MC",
+   "name": "Iberdrola",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BBVA.MC",
+   "name": "BBVA",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "TEF.MC",
+   "name": "Telefónica",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "NOKIA.HE",
+   "name": "Nokia",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "ABI.BR",
+   "name": "Anheuser-Busch InBev",
+   "category": "European stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "UBSG.SW",
+   "name": "UBS",
+   "category": "European stocks",
+   "currency": "CHF",
+   "type": "stock"
+  },
+  {
+   "symbol": "ZURN.SW",
+   "name": "Zurich Insurance",
+   "category": "European stocks",
+   "currency": "CHF",
+   "type": "stock"
+  },
+  {
+   "symbol": "ABBN.SW",
+   "name": "ABB",
+   "category": "European stocks",
+   "currency": "CHF",
+   "type": "stock"
+  },
+  {
+   "symbol": "CFR.SW",
+   "name": "Richemont",
+   "category": "European stocks",
+   "currency": "CHF",
+   "type": "stock"
+  },
+  {
+   "symbol": "BP.L",
+   "name": "BP",
+   "category": "European stocks",
+   "currency": "GBp",
+   "type": "stock"
+  },
+  {
+   "symbol": "RIO.L",
+   "name": "Rio Tinto",
+   "category": "European stocks",
+   "currency": "GBp",
+   "type": "stock"
+  },
+  {
+   "symbol": "GSK.L",
+   "name": "GSK",
+   "category": "European stocks",
+   "currency": "GBp",
+   "type": "stock"
+  },
+  {
+   "symbol": "DGE.L",
+   "name": "Diageo",
+   "category": "European stocks",
+   "currency": "GBp",
+   "type": "stock"
+  },
+  {
+   "symbol": "BATS.L",
+   "name": "British American Tobacco",
+   "category": "European stocks",
+   "currency": "GBp",
+   "type": "stock"
+  },
+  {
+   "symbol": "BARC.L",
+   "name": "Barclays",
+   "category": "European stocks",
+   "currency": "GBp",
+   "type": "stock"
+  },
+  {
+   "symbol": "LLOY.L",
+   "name": "Lloyds Banking Group",
+   "category": "European stocks",
+   "currency": "GBp",
+   "type": "stock"
+  },
+  {
    "symbol": "ENI.MI",
    "name": "Eni",
    "category": "Italian stocks",
@@ -1066,6 +1990,237 @@
    "type": "stock"
   },
   {
+   "symbol": "A2A.MI",
+   "name": "A2A",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "AMP.MI",
+   "name": "Amplifon",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "AZM.MI",
+   "name": "Azimut",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BAMI.MI",
+   "name": "Banco BPM",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BC.MI",
+   "name": "Brunello Cucinelli",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BGN.MI",
+   "name": "Banca Generali",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BMED.MI",
+   "name": "Banca Mediolanum",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BMPS.MI",
+   "name": "Monte dei Paschi di Siena",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BPE.MI",
+   "name": "BPER Banca",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BRE.MI",
+   "name": "Brembo",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "BZU.MI",
+   "name": "Buzzi",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "CPR.MI",
+   "name": "Campari",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "DIA.MI",
+   "name": "DiaSorin",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "FBK.MI",
+   "name": "FinecoBank",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "FCT.MI",
+   "name": "Fincantieri",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "HER.MI",
+   "name": "Hera",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "IG.MI",
+   "name": "Italgas",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "INW.MI",
+   "name": "Inwit",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "IP.MI",
+   "name": "Interpump",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "JUVE.MI",
+   "name": "Juventus",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "LTMC.MI",
+   "name": "Lottomatica",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "NEXI.MI",
+   "name": "Nexi",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "PIRC.MI",
+   "name": "Pirelli",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "PST.MI",
+   "name": "Poste Italiane",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "SFER.MI",
+   "name": "Ferragamo",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "SPM.MI",
+   "name": "Saipem",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "SRG.MI",
+   "name": "Snam",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "STMMI.MI",
+   "name": "STMicroelectronics",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "TEN.MI",
+   "name": "Tenaris",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "TIT.MI",
+   "name": "Telecom Italia (TIM)",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "TRN.MI",
+   "name": "Terna",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "UNI.MI",
+   "name": "Unipol",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
+   "symbol": "AVIO.MI",
+   "name": "Avio",
+   "category": "Italian stocks",
+   "currency": "EUR",
+   "type": "stock"
+  },
+  {
    "symbol": "7203.T",
    "name": "Toyota Motor",
    "category": "Asian stocks",
@@ -1089,6 +2244,48 @@
   {
    "symbol": "0700.HK",
    "name": "Tencent",
+   "category": "Asian stocks",
+   "currency": "HKD",
+   "type": "stock"
+  },
+  {
+   "symbol": "8306.T",
+   "name": "Mitsubishi UFJ Financial",
+   "category": "Asian stocks",
+   "currency": "JPY",
+   "type": "stock"
+  },
+  {
+   "symbol": "7974.T",
+   "name": "Nintendo",
+   "category": "Asian stocks",
+   "currency": "JPY",
+   "type": "stock"
+  },
+  {
+   "symbol": "9983.T",
+   "name": "Fast Retailing (Uniqlo)",
+   "category": "Asian stocks",
+   "currency": "JPY",
+   "type": "stock"
+  },
+  {
+   "symbol": "9988.HK",
+   "name": "Alibaba (Hong Kong)",
+   "category": "Asian stocks",
+   "currency": "HKD",
+   "type": "stock"
+  },
+  {
+   "symbol": "1211.HK",
+   "name": "BYD",
+   "category": "Asian stocks",
+   "currency": "HKD",
+   "type": "stock"
+  },
+  {
+   "symbol": "1810.HK",
+   "name": "Xiaomi",
    "category": "Asian stocks",
    "currency": "HKD",
    "type": "stock"
@@ -1152,6 +2349,48 @@
   {
    "symbol": "SOL-USD",
    "name": "Solana",
+   "category": "Crypto",
+   "currency": "USD",
+   "type": "crypto"
+  },
+  {
+   "symbol": "XRP-USD",
+   "name": "XRP",
+   "category": "Crypto",
+   "currency": "USD",
+   "type": "crypto"
+  },
+  {
+   "symbol": "BNB-USD",
+   "name": "BNB",
+   "category": "Crypto",
+   "currency": "USD",
+   "type": "crypto"
+  },
+  {
+   "symbol": "ADA-USD",
+   "name": "Cardano",
+   "category": "Crypto",
+   "currency": "USD",
+   "type": "crypto"
+  },
+  {
+   "symbol": "DOGE-USD",
+   "name": "Dogecoin",
+   "category": "Crypto",
+   "currency": "USD",
+   "type": "crypto"
+  },
+  {
+   "symbol": "LTC-USD",
+   "name": "Litecoin",
+   "category": "Crypto",
+   "currency": "USD",
+   "type": "crypto"
+  },
+  {
+   "symbol": "LINK-USD",
+   "name": "Chainlink",
    "category": "Crypto",
    "currency": "USD",
    "type": "crypto"

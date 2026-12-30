@@ -73,7 +73,7 @@ def source_texts() -> set[str]:
     html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
     for m in re.finditer(r"<(\w+)[^>]*\sdata-t(?=[\s>])[^>]*>([^<]*)<", html):
         keys.add(re.sub(r"\s+", " ", m.group(2)).strip().replace("&amp;", "&"))
-    keys |= set(re.findall(r'data-t-[a-z-]+="([^"]+)"', html))
+    keys |= set(re.findall(r'(?:data-t-[a-z-]+|data-simple)="([^"]+)"', html))
     return {k for k in keys if re.search(r"[A-Za-z]", k) and k not in {"it", "fr"}}
 
 
@@ -88,7 +88,7 @@ def data_texts() -> set[str]:
       const M = require('./models.js'); global.window = {}; require('./info.js'); require('./config.js');
       console.log(JSON.stringify([...M.SCENARIOS.flatMap((s) => [s.name, s.short, s.about]), ...Object.values(M.STRATEGY_NAMES),
         ...Object.values(M.MODEL_NAMES), ...Object.values(window.PA_INFO).map((i) => i.group),
-        ...window.PA_CONFIG.examples.map((e) => e.name)]));""")
+        ...window.PA_CONFIG.examples.map((e) => e.name), ...Object.values(window.PA_CONFIG.plain)]));""")
     universe = json.loads((ROOT / "portfolio_analyzer" / "data" / "universe.json").read_text(encoding="utf-8"))
     return set(data) | {a["category"] for a in universe["assets"]} | {"Requested"}
 

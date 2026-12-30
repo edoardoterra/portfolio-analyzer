@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "portfolio-analyzer-live"
-version = "2.3.0"
+version = "2.4.0"
 description = "Live portfolio analytics: risk, return, optimization, out-of-sample backtests, VaR model tests, stress tests, Fama-French factors and Black-Litterman, with an interactive web dashboard."
 readme = "README.md"
 license = { text = "MIT" }
