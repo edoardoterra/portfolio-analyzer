@@ -353,7 +353,7 @@
   function goTo(part) {
     const b = document.body, was = b.dataset.screen; if (was === part) { scrollTo({ top: 0, behavior: F.reducedMotion ? "auto" : "smooth" }); return; } Guide.close(); closePopover();
     places[was] = scrollY; b.dataset.screen = part; for (const n of $("dock").children) if (n.dataset.go === part) n.setAttribute("aria-current", "page"); else n.removeAttribute("aria-current");
-    scrollTo(0, part === "chart" ? 0 : places[part] || 0); if (last) renderSentence();
+    scrollTo(0, part === "chart" ? 0 : places[part] || 0); if (last) { renderSentence(); buildQuotes(); } // small charts are drawn only where they can be seen
   }
   function showTab(tab, quiet) {
     if (tab !== state.tab) Guide.close();
@@ -757,7 +757,7 @@
     const on = (id, fn, evt = "change") => $(id).addEventListener(evt, () => fn($(id).value, $(id)));
     for (const b of $("langs").children) b.addEventListener("click", () => setLang(b.dataset.lang));
     $("repo-link").href = CFG.repoUrl;
-    addEventListener("resize", F.debounce(() => { if (last) renderSentence(); fitStage(); }, 80));
+    addEventListener("resize", F.debounce(() => { if (last) { renderSentence(); buildQuotes(); } fitStage(); }, 80));
     $("to-mix").addEventListener("click", () => scrollTo({ top: 0, behavior: F.reducedMotion ? "auto" : "smooth" }));
     new IntersectionObserver((list) => { $("to-mix").hidden = list[list.length - 1].isIntersecting; }).observe($("stage")); // the last entry is the current one
     new IntersectionObserver((list) => { $("change").classList.toggle("away", list[list.length - 1].intersectionRatio < 0.35); }, { threshold: [0, 0.35, 0.7] }).observe(stage.host); // then it follows the reader

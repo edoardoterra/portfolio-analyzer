@@ -449,6 +449,8 @@ def test_a_phone_shows_one_part_at_a_time(new_page, server, lang):
     assert page.evaluate(screens) < 1.7  # it was three and a half screens before the analysis
     page.click("[data-go=mix]")
     assert page.is_visible("#weights") and page.is_hidden("#chart-growth")
+    page.wait_for_function("""[...document.querySelectorAll('.asset .spark')].every((c) =>
+      c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v))""")  # the day of each asset is drawn
     before = page.inner_text("#mini-value")
     page.locator("#weights input[type=number]").first.fill("80")
     page.locator("#weights input[type=number]").first.press("Enter")
