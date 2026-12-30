@@ -15,7 +15,7 @@ from playwright.sync_api import sync_playwright
 
 LIVE = "https://edoardoterra.github.io/portfolio-analyzer/"
 ASSETS = Path(__file__).resolve().parent.parent / "docs" / "assets"
-MIX = "#p=SPY:40,EFA:20,TLT:25,GLD:15&b=ACWI&c=EUR&r=10Y&rb=monthly&rf=2&l=en"
+MIX = "#p=SPY:40,EFA:20,TLT:25,GLD:15&b=ACWI&c=EUR&r=10Y&rb=monthly&rf=2&l=en&x=1"
 TABS = {"frontier": "optimize", "backtest": "backtest", "var": "risk"}
 ARTICLE = {"frontier": "#chart-frontier", "backtest": "#chart-bt", "var": "#chart-var"}
 

@@ -107,8 +107,8 @@ def too_wide(page):
       const w = document.documentElement.clientWidth;
       if (document.documentElement.scrollWidth <= w) return [];
       const out = [...document.querySelectorAll("body *")].filter((n) => n.getBoundingClientRect().right > w + 0.5);
-      return [document.documentElement.scrollWidth - w, ...out.slice(0, 12).map((n) => n.tagName + "#" + n.id + "." + n.getAttribute("class") + " "
-        + Math.round(n.getBoundingClientRect().right))];
+      const name = (n) => `${n.tagName}#${n.id}.${n.getAttribute("class")} ${Math.round(n.getBoundingClientRect().right)}`;
+      return [document.documentElement.scrollWidth - w, ...out.slice(0, 12).map(name)];
     }""")
 
 

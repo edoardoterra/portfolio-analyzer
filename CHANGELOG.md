@@ -2,6 +2,23 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/).
 
+## [2.4.0] - 2026-12-30
+
+### Easier to start with
+- **A simple view for new visitors**: the mix, its result, four numbers in plain words (return a year, worst fall, a bad day in money, a normal year) and four sections. No Sharpe ratios, no settings to choose first. **Full** in the header brings back everything, and the choice is remembered. A link to an advanced section opens the full view by itself.
+- In the simple view the usual benchmarks are called by what they are: "world shares (ACWI)".
+
+### Phones
+- One part of the page at a time, with a bar at the bottom: the result, the mix, the analysis. Before, the analysis was more than three screens below.
+- While the mix changes, its value, return and worst fall stay at the top with a small chart, what the change did, and **Undo**.
+
+### More assets
+- 335 instead of 158: the Italian large companies, most of the largest European ones, more US and Asian shares, the funds most used in Europe, more crypto. Same free source.
+
+### Every browser
+- The browser tests now run in the engines of Chrome, Firefox and Safari. They found one defect in Safari: between 560 and 700 pixels the page could scroll sideways.
+- A pinch on a Mac trackpad zooms the charts in Safari too.
+
 ## [2.3.0] - 2026-12-30
 
 ### Your plan

@@ -14,6 +14,10 @@ It is two things that compute the same numbers: a tested **Python package with a
 
 ![The dashboard: the mix on the left, its history in the middle and the timeline that sets the period of every number](docs/assets/screenshot.png)
 
+## Two views, one page
+
+New visitors get the **simple** view: the mix, what it would have become, four numbers in plain words and four sections. **Full** opens everything else: optimization, backtests, VaR models, factors, Black-Litterman, positions and all the settings. A link keeps the view it was made in. On a phone the page shows one part at a time, with a bar at the bottom: the result, the mix, the analysis.
+
 ## Moving around the charts
 
 The period on the timeline is the period of every number on the page. Whatever changes it, all the charts, tables and metrics follow while you move.
@@ -167,6 +171,7 @@ Every formula and design choice is explained in the [study guide](STUDY_GUIDE.md
 ```bash
 pytest                      # unit, Python/JavaScript parity and translations
 pytest -m e2e tests/e2e     # the dashboard in Chromium (pip install -e ".[e2e]" && playwright install chromium)
+E2E_BROWSER=webkit pytest -m e2e tests/e2e     # the same in Safari's engine, or firefox
 ruff check . && mypy        # style and types
 ```
 
@@ -175,7 +180,7 @@ ruff check . && mypy        # style and types
 - **Languages:** no text without a translation, no translation without a text, the same placeholders in all three.
 - **Browser:** every tab in every language, zoom, timeline, crises, every guided reading, every handle, missing data, every width from 320 to 1500 pixels, undo, import, exports, 12 assets, a phone screen; any console error fails the test.
 
-CI runs on Python 3.10 to 3.13.
+CI runs on Python 3.10 to 3.13, and in the browser engines of Chrome, Firefox and Safari (WebKit on Linux: close to Safari on a Mac or an iPhone, not identical).
 
 ## Limitations
 

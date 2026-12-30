@@ -101,21 +101,3 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add coverage.json && git commit -q -m "Coverage badge"
           git push -q --force "$REMOTE" HEAD:badges
-
-  pictures:
-    if: startsWith(github.ref, 'refs/heads/try/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      REMOTE: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - run: pip install -e ".[dev,e2e]" && python -m playwright install --with-deps webkit firefox
-      - run: git clone -q --depth=1 -b data https://github.com/${{ github.repository }}.git docs/dev-data && python scripts/try_pictures.py
-      - run: |
-          cd pictures && git init -q -b pictures && git config user.name bot && git config user.email bot@users.noreply.github.com
-          git add . && git commit -q -m pictures && git push -q --force "$REMOTE" HEAD:try-pictures
