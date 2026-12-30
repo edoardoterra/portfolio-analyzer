@@ -489,7 +489,7 @@
     const r = last.report, p = r.summary.Portfolio, b = last.benchmarkSummary, short = F.daysBetween(r.period.start, r.period.end) < 330, lv = Math.round(state.level * 100), bench = last.benchmarkName;
     const vs = (v) => (b ? bench + " " + v : null), real = !!last.level, own = moneyOf(r._series.returns, p), other = b && moneyOf(r._series.benchmarkReturns, b);
     const list = [
-      short ? ["total_return", real ? T("Real total return") : T("Total return"), own.total, (v) => pct(v), vs(b && pct(other.total)), T("Less than a year, so not annualized")] : ["cagr", real ? T("Real return a year") : T("Return a year"), own.cagr, (v) => pct(v), vs(b && pct(other.cagr)), T("Total {ret}", { ret: pct(own.total, 1) })],
+      short ? ["total_return", real ? T("Real total return") : T("Total return"), own.total, (v) => pct(v), vs(b && pct(other.total)), T("Less than a year, so not annualized")] : ["cagr", real ? T("Real return") : T("Return a year"), own.cagr, (v) => pct(v), vs(b && pct(other.cagr)), T("Total {ret}", { ret: pct(own.total, 1) })],
       ["volatility", T("Volatility"), p.volatility, (v) => pct(v), vs(b && pct(b.volatility)), T("a year")],
       ["sharpe", T("Sharpe ratio"), p.sharpe, (v) => num(v), T("95%: {low} to {high}", { low: num(p.sharpe_low, 1), high: num(p.sharpe_high, 1) }), ""],
       ["max_drawdown", T("Worst fall"), p.max_drawdown, (v) => pct(v), vs(b && pct(b.max_drawdown)), F.month(r.drawdown.trough)],

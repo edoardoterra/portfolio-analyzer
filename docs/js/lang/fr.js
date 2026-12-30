@@ -276,7 +276,7 @@ window.PA_LANG.fr = {
     "Part of this link has no data": "Une partie de ce lien n'a pas de données",
     "Prices from {ago}, markets open": "Prix : {ago}, marchés ouverts",
     "Random mixes, stronger colour for more return per unit of risk": "Mix au hasard : couleur plus forte, plus de rendement par unité de risque",
-    "Real return a year": "Rendement réel par an",
+    "Real return": "Rendement réel",
     "Real total return": "Rendement réel total",
     "Some positions have no data": "Certaines positions n'ont pas de données",
     "Take {asset} out of the mix": "Retirer {asset} du mix",
