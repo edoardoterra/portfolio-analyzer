@@ -471,10 +471,13 @@ body.has-expanded { overflow: hidden; }
 
 /* ---------------------------------------------------------- responsive */
 @media (max-width: 1280px) { .markets { display: none; } .markets + .topright { margin-left: auto !important; } }
-@media (max-width: 1180px) {
+@media (min-width: 1321px) and (max-width: 1460px) { .kpi { padding-inline: .7rem .6rem; } .kpi-label { font-size: .775rem; } }
+@media (max-width: 1320px) {
   .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .kpi:nth-child(5) { border-left: 0; padding-left: 0; }
   .kpi:nth-child(n+5) { border-top: 1px solid var(--grid); }
+}
+@media (max-width: 1180px) {
   .stage-grid { grid-template-columns: 17.5rem minmax(0, 1fr); gap: 0 1.5rem; }
   .split, .split.wide-left { grid-template-columns: minmax(0, 1fr); }
   .split > .block + .block { border-top: 1px solid var(--rule); }
