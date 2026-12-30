@@ -457,6 +457,7 @@ def test_a_phone_shows_one_part_at_a_time(new_page, server, lang):
     page.wait_for_function("t => document.querySelector('#mini-value').innerText !== t", arg=before)  # the result is in sight
     page.click("#mini-undo")
     page.wait_for_function("t => document.querySelector('#mini-value').innerText === t", arg=before)
+    page.wait_for_timeout(1200)  # the tables are written again when the weights have arrived
     page.click("[data-go=analysis]")
     assert page.is_visible("#kpis") and page.is_hidden("#weights")
     page.locator("#monthly-table tbody td button").first.click()  # a month goes to the chart
