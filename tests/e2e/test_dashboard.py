@@ -421,6 +421,20 @@ def test_a_new_visitor_gets_the_simple_view(new_page, server):
     assert page.is_visible("#tab-overview") and page.is_hidden("#tab-optimize")
 
 
+@pytest.mark.parametrize("lang", ["en", "it", "fr"])
+@pytest.mark.parametrize("full", [False, True])
+def test_the_names_of_the_numbers_are_never_cut(new_page, server, lang, full):
+    page = new_page(width=1500)
+    open_dashboard(page, server, MIX + f"&l={lang}", simple=not full)
+    for width in [340, 390, 480, 600, 700, 768, 900, 1024, 1200, 1366, 1500]:
+        page.set_viewport_size({"width": width, "height": 800})
+        go_to(page, "analysis")
+        page.wait_for_timeout(150)
+        cut = page.evaluate("""[...document.querySelectorAll('.kpi-label span:first-child')]
+          .filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent)""")
+        assert cut == [], width
+
+
 def test_a_link_to_an_advanced_section_opens_the_full_view(page, server):
     open_dashboard(page, server, MIX + "&t=optimize", simple=True)
     assert page.evaluate("document.documentElement.dataset.view") == "full" and page.is_visible("#tab-optimize")

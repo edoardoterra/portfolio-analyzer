@@ -547,6 +547,14 @@ body.has-expanded { overflow: hidden; }
 }
 @media (max-width: 1180px) { .status .long { display: none; } .status .short { display: inline; } }
 @media (max-width: 1040px) { .refresh span { display: none; } .refresh { padding: 0; width: 2.125rem; margin-right: 0; } }
+@media (max-width: 1000px) { :root[data-view="simple"] .kpis { grid-template-columns: 1fr 1fr; } :root[data-view="simple"] .kpi:nth-child(odd) { border-left: 0; padding-left: 0; } :root[data-view="simple"] .kpi:nth-child(n+3) { border-top: 1px solid var(--grid); } }
+@media (max-width: 1000px) { .kpi-label { align-items: flex-start; } .kpi-label span:first-child { white-space: normal; overflow: visible; } }
+@media (max-width: 700px) {
+  .kpis { grid-template-columns: 1fr 1fr; }
+  .kpi { border-top: 1px solid var(--grid); }
+  .kpi:nth-child(-n+2) { border-top: 0; }
+  .kpi:nth-child(odd) { border-left: 0; padding-left: 0; }
+}
 /* The header on two rows, before the switches run out of room. */
 @media (max-width: 900px) {
   .topbar { flex-wrap: wrap; padding: .6rem 0 .5rem; gap: .35rem .5rem; }
@@ -579,16 +587,11 @@ body.has-expanded { overflow: hidden; }
   .stage .legend .chip { flex: none; } .stage .legend .lead { order: -1; }
   #period-presets button { flex: 1 1 auto; padding: 0 .4rem; }
   #period-presets .long { display: none; } #period-presets .short { display: inline; }
-  :root[data-view="simple"] .kpis { grid-template-columns: 1fr 1fr; }
   :root[data-view="simple"] .kpi { padding: 1rem .75rem .9rem; }
   :root[data-view="simple"] .kpi:nth-child(odd) { padding-left: 0; }
   :root[data-view="simple"] .kpi-value { font-size: 1.375rem; white-space: nowrap; }
   :root[data-view="simple"] .kpi-label { font-size: .875rem; gap: .2rem; }
   .deeper { padding: 1.15rem 1.1rem; } .deeper .btn { width: 100%; }
-  .kpis { grid-template-columns: 1fr 1fr; }
-  .kpi { border-top: 1px solid var(--grid); }
-  .kpi:nth-child(-n+2) { border-top: 0; }
-  .kpi:nth-child(odd) { border-left: 0; padding-left: 0; }
   .plot.tall { height: 20rem; }
   .stage .plot { height: 17rem; }
   .date-field input { width: 8.75rem; }
