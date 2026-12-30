@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from portfolio_analyzer import factors, market  # noqa: E402
+from portfolio_analyzer import factors, inflation, market  # noqa: E402
 
 
 def main() -> int:
@@ -24,7 +24,7 @@ def main() -> int:
     parser.add_argument("--simulate", action="store_true", help="write simulated prices instead of downloading")
     parser.add_argument("--max-age-hours", type=float, default=18, help="refresh daily history when older than this")
     parser.add_argument("--workers", type=int, default=4, help="parallel downloads")
-    parser.add_argument("--no-factors", action="store_true", help="skip the Fama-French factor files")
+    parser.add_argument("--no-factors", action="store_true", help="skip the factor and inflation files")
     args = parser.parse_args()
 
     if args.simulate:
@@ -32,6 +32,7 @@ def main() -> int:
         spy = next(a for a in manifest["assets"] if a["symbol"] == "SPY")
         dates = market._read_json(args.out / spy["file"])["dates"]
         factors.simulate_factors(args.out, dates, manifest["updated_at"])
+        inflation.simulate_inflation(args.out, manifest["updated_at"])
     else:
         universe = market.merge_universe(market.load_universe(), market.load_custom(args.out))
         manifest = market.update(args.out, universe=universe, history_max_age_hours=args.max_age_hours,
@@ -39,6 +40,8 @@ def main() -> int:
         if not args.no_factors:
             for region, status in factors.update_factors(args.out, manifest["updated_at"]).items():
                 print(f"factors {region}: {status}")
+            for currency, status in inflation.update_inflation(args.out, manifest["updated_at"]).items():
+                print(f"inflation {currency}: {status}")
 
     counts = manifest["counts"]
     total = len(manifest["assets"])

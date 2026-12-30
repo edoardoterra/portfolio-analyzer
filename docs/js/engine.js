@@ -660,6 +660,39 @@
     return out;
   }
 
+  /* Consumer prices on each date, relative to the latest published month (= 1): inflation.price_level.
+     The index of a month sits on its 15th day, with a straight line in between. */
+  function priceLevel(series, dates) {
+    var y0 = +series.start.slice(0, 4), m0 = +series.start.slice(5, 7) - 1, idx = series.index, last = idx[idx.length - 1];
+    var x = idx.map(function (_, i) { return Date.UTC(y0, m0 + i, 15) / 864e5; }), k = 0;
+    return dates.map(function (d) {
+      var t = Date.parse(d + "T00:00:00Z") / 864e5; if (t <= x[0]) return idx[0] / last; if (t >= x[x.length - 1]) return 1;
+      if (x[k] > t) k = 0; while (x[k + 1] <= t) k++;
+      return (idx[k] + (idx[k + 1] - idx[k]) * (t - x[k]) / (x[k + 1] - x[k])) / last;
+    });
+  }
+
+  /* An amount at the start and a deposit on the first trading day of every month (plan.plan).
+     wealth is the growth of 1 from the first date; with level, everything is in the money of the latest month. */
+  function plan(wealth, dates, amount, monthly, level) {
+    var n = wealth.length, value = new Array(n), paid = new Array(n), flows = new Array(n), units = 0, sum = 0;
+    for (var i = 0; i < n; i++) {
+      var f = i === 0 ? amount : monthly && dates[i].slice(0, 7) !== dates[i - 1].slice(0, 7) ? monthly : 0, l = level ? level[i] : 1;
+      units += f / wealth[i]; flows[i] = f / l; sum += flows[i]; value[i] = wealth[i] * units / l; paid[i] = sum;
+    }
+    return { value: value, paid: paid, flows: flows };
+  }
+
+  /* The constant yearly rate at which the deposits would have become `final` (plan.yearly_return). */
+  function yearlyReturn(flows, dates, final) {
+    var end = Date.parse(dates[dates.length - 1]), fl = [], yr = [];
+    flows.forEach(function (f, i) { if (f) { fl.push(f); yr.push((end - Date.parse(dates[i])) / 864e5 / 365.25); } });
+    if (!(final > 0) || !(yr[0] > 0)) return NaN;
+    var lo = -0.9999, hi = 100;
+    for (var k = 0; k < 200; k++) { var mid = (lo + hi) / 2, v = 0; for (var i = 0; i < fl.length; i++) v += fl[i] * Math.pow(1 + mid, yr[i]); if (v < final) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  }
+
   /* Monte Carlo: resample historical returns (iid or in blocks) and return
      percentile bands of wealth every `stride` steps and on the last day, plus every simulated value
      sorted by step (used to read probabilities off the chart). With
@@ -884,7 +917,7 @@
     monthlyReturns: monthlyReturns, correlationMatrix: correlationMatrix,
     portfolioStats: portfolioStats, solveQP: solveQP, solveQPGradient: solveQPGradient, minVariance: minVariance, maxSharpe: maxSharpe, riskParity: riskParity,
     frontier: frontier, maxReturnCorner: maxReturnCorner, randomPortfolios: randomPortfolios,
-    mulberry32: mulberry32, rescaleGrowth: rescaleGrowth, monteCarlo: monteCarlo, histogram: histogram, analyze: analyze,
+    mulberry32: mulberry32, rescaleGrowth: rescaleGrowth, monteCarlo: monteCarlo, priceLevel: priceLevel, plan: plan, yearlyReturn: yearlyReturn, histogram: histogram, analyze: analyze,
     usdPerUnit: usdPerUnit, forwardFill: forwardFill, convertToBase: convertToBase, align: align
   };
 });

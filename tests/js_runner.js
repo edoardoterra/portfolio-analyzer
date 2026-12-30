@@ -67,6 +67,9 @@ if (command === "analyze") {
   const mc = E.monteCarlo(rp, { years: 2, paths: 400, block: 20, P, expectedReturn: opts.expected });
   out = { P, scaled: E.rescaleGrowth(rp, opts.expected, P), median: mc.median_terminal, bands: mc.bands, years: mc.years,
           sorted_ok: mc.sorted.every((c) => c.every((v, i) => i === 0 || c[i - 1] <= v)) };
+} else if (command === "plan") {
+  const level = E.priceLevel(opts.series, opts.dates), p = E.plan(opts.wealth, opts.dates, opts.amount, opts.monthly, opts.real ? level : null);
+  out = Object.assign({ level, irr: E.yearlyReturn(p.flows, opts.dates, p.value[p.value.length - 1]) }, p);
 } else if (command === "deposits") {
   // One block as long as the history replays it in order, from a start chosen by the seed.
   const mc = E.monteCarlo(opts.returns, { years: 1, paths: 1, block: opts.returns.length, P: opts.returns.length, stride: 1, monthly: opts.monthly, seed: 3 });

@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from portfolio_analyzer import analysis, cli, data, metrics, optimize, portfolio, simulation
+from portfolio_analyzer import analysis, cli, data, inflation, metrics, optimize, plan, portfolio, simulation
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "examples" / "sample_prices.csv"
@@ -333,3 +333,67 @@ def test_exact_optimizers_match_scipy(seed):
     best = max(ratio(optimize._solve(lambda v: -ratio(v), n, cap, x0=s0)) for s0 in starts)
     assert ratio(t) >= best - 1e-9
     assert t.sum() == pytest.approx(1) and t.min() >= 0 and t.max() <= cap + 1e-12
+
+
+# ------------------------------------------------------- savings plan and inflation
+
+
+def test_savings_plan_by_hand():
+    dates = ["2020-01-10", "2020-01-31", "2020-02-03", "2020-02-28", "2020-03-02"]
+    out = plan.plan([1.0, 1.1, 1.1, 1.21, 1.331], dates, 1000, 100)
+    # 1,000 grows 33.1%; the February deposit buys at 1.1, the March one on the last day
+    assert out["value"][-1] == pytest.approx(1331 + 100 * 1.331 / 1.1 + 100)
+    assert out["paid"].tolist() == [1000, 1000, 1100, 1100, 1200]
+
+
+def test_yearly_return_of_a_single_payment_is_the_growth_rate():
+    dates = ["2020-01-01", "2022-01-01", "2024-01-01"]
+    assert plan.yearly_return([1000, 0, 0], dates, 1210) == pytest.approx(1.21 ** (365.25 / 1461) - 1, rel=1e-9)
+    # money added just before the end earns nothing and does not dilute the rate
+    assert plan.yearly_return([1000, 0, 500], dates, 1710) == pytest.approx(1.21 ** (365.25 / 1461) - 1, rel=1e-9)
+
+
+def test_inflation_changes_the_unit_and_not_the_plan():
+    series = {"start": "2020-01", "index": [100.0] * 12 + [110.0]}
+    dates = ["2020-01-15", "2021-01-15", "2026-01-15"]
+    level = inflation.price_level(series, dates)
+    assert level.tolist() == pytest.approx([100 / 110, 1, 1])
+    out = plan.plan([1, 1.2, 1.3], dates, 1000, 0, level)
+    assert out["value"].tolist() == pytest.approx([1100, 1200, 1300])  # today's value is what is in the account
+    assert out["paid"][-1] == pytest.approx(1100)
+
+
+def oecd_csv(area, last, base=100.0):
+    months = pd.period_range("2000-01", last, freq="M")
+    head = "DATAFLOW,REF_AREA,FREQ,METHODOLOGY,TIME_PERIOD,OBS_VALUE\n"
+    return head + "".join(f"x,{area},M,N,{m},{base * 1.002 ** i:.4f}\n" for i, m in enumerate(months))
+
+
+def test_inflation_merges_the_two_datasets_and_survives_a_failure(tmp_path):
+    def download(url):
+        if "C2018" in url:
+            return oecd_csv("EA", "2026-11") + oecd_csv("USA", "2024-12").split("\n", 1)[1]
+        return oecd_csv("USA", "2026-11") + oecd_csv("GBR", "2026-10").split("\n", 1)[1]
+
+    status = inflation.update_inflation(tmp_path, "2026-12-30T08:00:00Z", download=download)
+    assert status["USD"] == status["EUR"] == status["GBP"] == "ok"
+    assert status["JPY"].startswith("error")
+    file = json.loads((tmp_path / "inflation.json").read_text())
+    assert file["series"]["USD"]["last"] == "2026-11"  # the dataset with the latest month wins
+    assert "JPY" not in file["series"]
+
+    def broken(url):
+        raise OSError("down")
+
+    again = inflation.update_inflation(tmp_path, "2027-01-02T08:00:00Z", download=broken)
+    assert all(v.startswith("error") for v in again.values())
+    assert json.loads((tmp_path / "inflation.json").read_text()) == file
+
+
+def test_a_series_with_impossible_values_is_refused():
+    points = {str(m): 100.0 for m in pd.period_range("2000-01", "2026-11", freq="M")}
+    points["2010-05"] = 10.0
+    with pytest.raises(ValueError):
+        inflation.monthly_series(points)
+    del points["2010-05"]
+    assert inflation.monthly_series(points)["index"][124] == 100.0  # a missing month is filled in

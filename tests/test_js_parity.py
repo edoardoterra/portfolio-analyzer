@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from portfolio_analyzer import analysis, data, metrics, optimize, portfolio, simulation
+from portfolio_analyzer import analysis, data, inflation, metrics, optimize, plan, portfolio, simulation
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "examples" / "sample_prices.csv"
@@ -118,6 +118,22 @@ def test_monthly_deposits_match():
     # Twelve deposits a year, whatever the number of trading days.
     for ppy in (251.17, 252, 260.7, 365.25):
         assert simulation.month_ends(int(round(10 * ppy)), ppy).sum() == 120
+
+
+@pytest.mark.parametrize("real", [False, True])
+def test_savings_plan_and_price_level_match(real):
+    rng = np.random.default_rng(4)
+    dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2019-11-20", "2026-12-28")]
+    wealth = np.concatenate([[1.0], np.cumprod(1 + rng.standard_normal(len(dates) - 1) * 0.01 + 0.0003)])
+    index = [100 * 1.002**i for i in range(80)]  # from January 2020: the dates start before and end after it
+    series = {"start": "2020-01", "index": index}
+    js = run_js("plan", series=series, dates=dates, wealth=wealth.tolist(), amount=10_000, monthly=200, real=real)
+    level = inflation.price_level(series, dates)
+    py = plan.plan(wealth, dates, 10_000, 200, level if real else None)
+    assert js["level"] == pytest.approx(level.tolist(), rel=1e-12)
+    for key in ("value", "paid", "flows"):
+        assert js[key] == pytest.approx(py[key].tolist(), rel=1e-10)
+    assert js["irr"] == pytest.approx(plan.yearly_return(py["flows"], dates, py["value"][-1]), rel=1e-9)
 
 
 @pytest.mark.parametrize("seed", range(6))
