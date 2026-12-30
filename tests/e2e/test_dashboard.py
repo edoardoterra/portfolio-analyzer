@@ -2,6 +2,7 @@
 
     pip install -e ".[dev,e2e]" && playwright install chromium
     pytest -m e2e
+    E2E_BROWSER=webkit pytest -m e2e      # or firefox: the engine of Safari, and of Firefox
 
 The page is served from docs/ with SIMULATED market data written to
 docs/dev-data/ (ignored by git), so the tests never touch the network.
@@ -10,6 +11,8 @@ docs/dev-data/ (ignored by git), so the tests never touch the network.
 import functools
 import http.server
 import json
+import os
+import re
 import shutil
 import threading
 from pathlib import Path
@@ -22,6 +25,7 @@ playwright = pytest.importorskip("playwright.sync_api")
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 TABS = ["overview", "risk", "optimize", "backtest", "stress", "factors", "projection", "holdings", "details"]
+ENGINE = os.environ.get("E2E_BROWSER", "chromium")  # chromium, firefox or webkit (Safari)
 MIX = "#p=SPY:40,EFA:20,TLT:25,GLD:15&b=ACWI&c=EUR&r=10Y"
 
 
@@ -52,7 +56,7 @@ def server():
 @pytest.fixture(scope="module")
 def browser():
     with playwright.sync_playwright() as p:
-        b = p.chromium.launch()
+        b = getattr(p, ENGINE).launch()
         yield b
         b.close()
 
@@ -85,9 +89,16 @@ def page(new_page):
     return new_page()
 
 
-def open_dashboard(page, server, hash_=""):
-    page.goto(server + hash_)
+def open_dashboard(page, server, hash_="", simple=False):
+    """Opens the full view, unless the test is about the simple one, which is what a new visitor gets."""
+    page.goto(server + hash_ + ("" if simple else ("&" if hash_ else "#") + "x=1"))
     page.wait_for_selector("body.ready", timeout=30_000)
+
+
+def go_to(page, part):
+    """On a phone the page has three parts: chart, mix, analysis."""
+    if page.is_visible("#dock"):
+        page.click(f"[data-go={part}]")
 
 
 def middle(page, selector, fx=0.5, fy=0.5):
@@ -142,6 +153,7 @@ def test_the_first_screen_holds_the_chart_and_the_timeline(new_page, server, wid
 def test_a_click_on_a_tab_shows_its_chart(new_page, server, width, height):
     page = new_page(width=width, height=height)
     open_dashboard(page, server, MIX)
+    go_to(page, "analysis")
     for tab in ["optimize", "backtest", "stress", "factors", "projection"]:
         page.click(f"#tabbtn-{tab}")
         page.wait_for_timeout(1300)
@@ -150,6 +162,9 @@ def test_a_click_on_a_tab_shows_its_chart(new_page, server, width, height):
           return (Math.min(innerHeight, r.bottom) - Math.max(0, r.top)) / r.height;
         }""", tab)
         assert visible > 0.75, (tab, visible)
+    if width < 700:
+        assert page.is_hidden("#to-mix")  # the bar at the bottom does that
+        return
     page.click("#to-mix")
     page.wait_for_function("scrollY === 0")
     assert page.is_hidden("#to-mix")
@@ -259,6 +274,9 @@ def test_the_browser_language_is_the_default(new_page, server):
 def test_nothing_overflows_on_a_phone(new_page, server, lang):
     page = new_page(width=390, height=844, has_touch=True)
     open_dashboard(page, server, MIX + f"&l={lang}")
+    go_to(page, "mix")
+    assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    go_to(page, "analysis")
     for tab in TABS:
         page.click(f"#tabbtn-{tab}")
         page.wait_for_timeout(300)
@@ -280,6 +298,7 @@ def test_measure_zoom_and_undo_on_the_main_chart(page, server):
     page.wait_for_timeout(900)
     zoomed = page.input_value("#start"), page.input_value("#end")
     assert first[0] < zoomed[0] < zoomed[1] < first[1]
+    page.wait_for_timeout(800)  # the numbers run to their new value
     assert page.locator("#kpis .kpi-value").nth(2).inner_text() != sharpe  # every number follows
     assert f"r={zoomed[0]}_{zoomed[1]}" in page.evaluate("location.hash")
 
@@ -358,6 +377,63 @@ def test_search_adds_an_asset_and_the_link_restores_it(new_page, server):
     other.wait_for_function("document.body.classList.contains('ready') && document.querySelectorAll('.asset').length === 2")
 
 
+# --------------------------------------------------- the simple view, the phone
+def test_a_new_visitor_gets_the_simple_view(new_page, server):
+    page = new_page()
+    open_dashboard(page, server, MIX, simple=True)
+    assert page.evaluate("document.documentElement.dataset.view") == "simple"
+    assert page.locator("#kpis .kpi").count() == 4
+    assert page.locator("#tabs [role=tab]:visible").count() == 4
+    seen = page.inner_text("body")
+    for word in ["Sharpe", "Beta", "Alpha", "VaR", "Volatility", "Monte Carlo", "Rebalanced", "Log scale"]:
+        assert not re.search(rf"\b{word}\b", seen), word
+    assert "world shares (ACWI)" in page.inner_text("#hero-sentence")
+    for tab in ["risk", "stress", "projection"]:
+        page.click(f"#tabbtn-{tab}")
+        page.wait_for_timeout(900)
+        assert "Sharpe" not in page.inner_text(f"#tab-{tab}") and page.locator(f"#tab-{tab} .plot:visible").count() >= 1
+    # everything else is one click away, and the choice is remembered
+    page.click(".deeper button")
+    page.wait_for_function("document.querySelectorAll('#kpis .kpi').length === 8")
+    assert page.locator("#tabs [role=tab]:visible").count() == 9 and "x=1" in page.evaluate("location.hash")
+    page.goto(server.split("?")[0] + "?data=dev-data/&again=1")
+    page.wait_for_selector("body.ready")
+    assert page.evaluate("document.documentElement.dataset.view") == "full"
+    page.click("#tabbtn-optimize")
+    page.click(".in-header [data-view-mode=simple]")
+    page.wait_for_function("document.querySelectorAll('#kpis .kpi').length === 4")
+    assert page.is_visible("#tab-overview") and page.is_hidden("#tab-optimize")
+
+
+def test_a_link_to_an_advanced_section_opens_the_full_view(page, server):
+    open_dashboard(page, server, MIX + "&t=optimize", simple=True)
+    assert page.evaluate("document.documentElement.dataset.view") == "full" and page.is_visible("#tab-optimize")
+
+
+@pytest.mark.parametrize("lang", ["en", "it", "fr"])
+def test_a_phone_shows_one_part_at_a_time(new_page, server, lang):
+    page = new_page(width=390, height=664, has_touch=True)
+    open_dashboard(page, server, MIX + f"&l={lang}", simple=True)
+    screens = "document.documentElement.scrollHeight / innerHeight"
+    assert page.is_visible("#chart-growth") and page.is_hidden("#weights") and page.is_hidden("#kpis")
+    assert page.evaluate(screens) < 1.7  # it was three and a half screens before the analysis
+    page.click("[data-go=mix]")
+    assert page.is_visible("#weights") and page.is_hidden("#chart-growth")
+    before = page.inner_text("#mini-value")
+    page.locator("#weights input[type=number]").first.fill("80")
+    page.locator("#weights input[type=number]").first.press("Enter")
+    page.wait_for_function("t => document.querySelector('#mini-value').innerText !== t", arg=before)  # the result is in sight
+    page.click("#mini-undo")
+    page.wait_for_function("t => document.querySelector('#mini-value').innerText === t", arg=before)
+    page.click("[data-go=analysis]")
+    assert page.is_visible("#kpis") and page.is_hidden("#weights")
+    page.locator("#monthly-table tbody td button").first.click()  # a month goes to the chart
+    page.wait_for_function("document.body.dataset.screen === 'chart'")
+    assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+    page.set_viewport_size({"width": 1366, "height": 768})  # a wider window shows everything again
+    assert page.is_visible("#weights") and page.is_visible("#chart-growth") and page.is_visible("#kpis")
+
+
 # ------------------------------------------------------------- missing data
 def test_a_ticker_without_data_opens_a_window(page, server):
     open_dashboard(page, server)
@@ -368,10 +444,10 @@ def test_a_ticker_without_data_opens_a_window(page, server):
     assert "template=ticker-request.yml" in link and "ticker=NOPE123" in link
     page.keyboard.press("Escape")
     assert not page.is_visible("#gap-dialog")
-    # BA is Boeing: it must not become Bank of America in silence, only be proposed
-    page.fill("#asset-search", "ba")
+    # AA is Alcoa: it must not become Apple in silence, only be proposed
+    page.fill("#asset-search", "aa")
     page.press("#asset-search", "Enter")
-    assert "BA" in page.inner_text("#gap-title") and "BAC" in page.inner_text(".gap-matches")
+    assert "AA" in page.inner_text("#gap-title") and "AAPL" in page.inner_text(".gap-matches")
     assert page.locator(".asset").count() == 4
     page.click(".gap-matches button >> nth=0")
     page.wait_for_function("document.querySelectorAll('.asset').length === 5")
@@ -680,6 +756,7 @@ def test_every_guided_reading(new_page, server, width, height):
         page.click(f"[data-view={view}]")
         page.wait_for_timeout(700)
         walk("#guide-growth")
+    go_to(page, "analysis")
     for tab in ["risk", "optimize", "backtest", "stress", "factors", "projection"]:
         page.click(f"#tabbtn-{tab}")
         page.wait_for_function("t => !document.querySelector('#tab-' + t + ' .loading')", arg=tab, timeout=20_000)
@@ -852,7 +929,7 @@ def test_the_page_is_always_black(new_page, server):
 
 def test_falls_back_to_sample_data(new_page, server):
     page = new_page()
-    page.goto(server.replace("dev-data/", "missing/"))
+    page.goto(server.replace("dev-data/", "missing/") + "#x=1")
     page.wait_for_selector("body.ready", timeout=30_000)
     assert "simulated" in page.inner_text("#notice")
     assert "simulated" in page.inner_text("#gap-body")  # a window says it too

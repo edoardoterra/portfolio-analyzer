@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-view="simple">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Portfolio Analyzer: live risk, return and optimization</title>
   <meta name="description" content="Build a portfolio from 150+ real tickers and see how it really behaves: risk and return, out-of-sample backtests, VaR model tests, stress tests, Fama-French factors, Black-Litterman and Monte Carlo. English, Italian and French.">
   <meta name="theme-color" content="#000000">
@@ -15,9 +15,9 @@
   <meta property="og:image" content="https://edoardoterra.github.io/portfolio-analyzer/assets/social.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000'/%3E%3Cpath d='M6 23l6-7 5 4 9-11' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=23c42f8c">
+  <link rel="stylesheet" href="css/style.css?v=7ab4688b">
 </head>
-<body>
+<body data-screen="chart">
   <svg width="0" height="0" class="sprite" aria-hidden="true"><defs>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5m-6 6l6-6 6 6"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 5.5L8 12l6.5 6.5"/></symbol>
@@ -31,6 +31,9 @@
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 3.5v4.2h-4.2"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 18.5l5.5-7 4 3.5L20 6.5"/></symbol>
+    <symbol id="i-mix" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h7M15 17h5"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="13" cy="17" r="2"/></symbol>
+    <symbol id="i-look" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></symbol>
     <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4.5L21 19.5H3zM12 10.5v4M12 17v.2"/></symbol>
     <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.5a9.7 9.7 0 0 0-3.07 18.9c.49.09.66-.21.66-.47v-1.65c-2.7.59-3.27-1.3-3.27-1.3-.44-1.12-1.08-1.42-1.08-1.42-.88-.6.07-.59.07-.59.98.07 1.49 1 1.49 1 .87 1.49 2.28 1.06 2.83.81.09-.63.34-1.06.62-1.3-2.15-.25-4.42-1.08-4.42-4.8 0-1.06.38-1.93 1-2.6-.1-.25-.43-1.24.1-2.58 0 0 .81-.26 2.66.99a9.2 9.2 0 0 1 4.84 0c1.85-1.25 2.66-.99 2.66-.99.53 1.34.2 2.33.1 2.58.62.67 1 1.54 1 2.6 0 3.73-2.28 4.55-4.44 4.79.35.3.66.9.66 1.81v2.68c0 .26.17.57.67.47A9.7 9.7 0 0 0 12 2.5z"/></symbol>
   </defs></svg>
@@ -46,6 +49,7 @@
       <div class="topright">
         <span class="status" id="data-status" role="status"></span>
         <button type="button" class="btn small refresh" id="refresh" data-t-title="Look for new prices now" data-t-aria-label="Refresh data"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg><span data-t>Refresh data</span></button>
+        <div class="langs views in-header" role="group" data-t-aria-label="How much to show" aria-label="How much to show"><button type="button" data-view-mode="simple" aria-pressed="true" data-t>Simple</button><button type="button" data-view-mode="full" aria-pressed="false" data-t>Full</button></div>
         <div class="langs" id="langs" role="group" data-t-aria-label="Language" aria-label="Language">
           <button type="button" data-lang="en" aria-label="EN, English" title="English">EN</button>
           <button type="button" data-lang="it" aria-label="IT, Italiano" title="Italiano">IT</button>
@@ -57,6 +61,8 @@
 
     <p class="banner" id="dev-banner" hidden data-t>These prices are simulated: this copy of the page is not connected to live data.</p>
     <p class="banner" id="notice" hidden></p>
+
+    <div class="mini" id="mini"><p class="mini-main"><b id="mini-value"></b> <span id="mini-change"></span></p><button type="button" class="textlink" id="mini-undo" hidden><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg><span data-t>Undo</span></button><p id="mini-text"></p><canvas id="mini-spark" aria-hidden="true"></canvas></div>
 
     <div class="stage-grid">
       <aside class="rail" data-t-aria-label="Your portfolio" aria-label="Your portfolio">
@@ -75,7 +81,7 @@
           <label><span data-t>Every month</span> <input type="number" id="plan-monthly" value="0" min="0" step="50"></label>
           <div class="real live-only"><label class="toggle"><input type="checkbox" role="switch" id="real-money"> <span data-t>In today's money</span></label><span class="info-slot" data-info="real_money"></span></div>
         </div>
-        <div class="presets">
+        <div class="presets adv">
           <span class="field-label"><span data-t>Load a mix</span> <span class="info-slot" data-info="ledoit_wolf"></span><button type="button" class="textlink" id="mix-undo" hidden><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg><span data-t>Undo</span></button></span>
           <div class="preset-grid">
             <button type="button" class="btn" data-preset="equal_weight" data-t>Equal weight</button>
@@ -85,7 +91,7 @@
           </div>
         </div>
         <div class="rail-actions">
-          <button type="button" class="btn live-only" id="pin-portfolio" data-t>Pin to compare</button>
+          <button type="button" class="btn live-only adv" id="pin-portfolio" data-t>Pin to compare</button>
           <button type="button" class="btn live-only" id="share" data-t>Copy link</button>
           <details class="menu" id="data-menu">
             <summary class="btn" data-t>Data</summary>
@@ -110,8 +116,8 @@
           <label class="live-only"><span data-t>Measured in</span> <select id="base-currency">
             <option value="USD" data-t>US dollars</option><option value="EUR" data-t>euros</option><option value="GBP" data-t>pounds</option><option value="CHF" data-t>Swiss francs</option><option value="JPY" data-t>yen</option><option value="local" data-t>local currencies</option></select><span class="info-slot" data-info="base_currency"></span></label>
           <label><span data-t>compared with</span> <select id="benchmark"></select><span class="info-slot" data-info="benchmark"></span></label>
-          <label><span data-t>rebalanced</span> <select id="rebalance"><option value="daily" data-t>daily</option><option value="monthly" data-t>monthly</option><option value="quarterly" data-t>quarterly</option><option value="none" data-t>never</option></select><span class="info-slot" data-info="rebalance"></span></label>
-          <label><span data-t>cash earns</span> <input type="number" id="rf" step="0.25" min="-5" max="20"><span>%</span><span class="info-slot" data-info="risk_free"></span></label>
+          <label class="adv"><span data-t>rebalanced</span> <select id="rebalance"><option value="daily" data-t>daily</option><option value="monthly" data-t>monthly</option><option value="quarterly" data-t>quarterly</option><option value="none" data-t>never</option></select><span class="info-slot" data-info="rebalance"></span></label>
+          <label class="adv"><span data-t>cash earns</span> <input type="number" id="rf" step="0.25" min="-5" max="20"><span>%</span><span class="info-slot" data-info="risk_free"></span></label>
         </div>
 
         <article class="chartblock" id="stage-chart">
@@ -119,13 +125,13 @@
             <div class="segmented" id="stage-view" role="group" data-t-aria-label="What the chart shows" aria-label="What the chart shows">
               <button type="button" data-view="growth" data-t>Value</button>
               <button type="button" data-view="drawdown" data-t>Falls from the peak</button>
-              <button type="button" data-view="relative" id="view-relative" data-t>Against the benchmark</button>
+              <button type="button" class="adv" data-view="relative" id="view-relative" data-t>Against the benchmark</button>
             </div>
             <div class="chart-tools">
-              <label class="toggle" id="log-toggle"><input type="checkbox" id="log-scale"> <span class="long" data-t>Log scale</span><span class="short" aria-hidden="true">Log</span></label>
+              <label class="toggle adv" id="log-toggle"><input type="checkbox" id="log-scale"> <span class="long" data-t>Log scale</span><span class="short" aria-hidden="true">Log</span></label>
               <button type="button" class="btn small" id="play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span data-t>Play</span></button>
               <button type="button" class="btn small guide-open" id="guide-growth" aria-expanded="false" data-t-title="How to read it" data-t-aria-label="How to read it"><svg class="icon" aria-hidden="true"><use href="#i-guide"/></svg><span class="long" data-t>How to read it</span></button>
-              <span class="tools" data-chart="chart-growth"></span>
+              <span class="tools adv" data-chart="chart-growth"></span>
             </div>
           </header>
           <output class="play-hud" id="play-hud" hidden></output>
@@ -143,10 +149,10 @@
             <div class="segmented" id="period-presets" role="group" data-t-aria-label="Analysis period" aria-label="Analysis period">
               <button type="button" data-period="1Y" data-years="1"></button><button type="button" data-period="3Y" data-years="3"></button><button type="button" data-period="5Y" data-years="5"></button><button type="button" data-period="10Y" data-years="10"></button><button type="button" data-period="20Y" data-years="20"></button><button type="button" data-period="MAX" data-t>All</button>
             </div>
-            <label class="date-field"><span data-t>From</span> <input type="date" id="start"></label>
-            <label class="date-field"><span data-t>to</span> <input type="date" id="end"></label>
-            <button type="button" class="iconbtn" id="period-back" disabled data-t-title="Previous period" data-t-aria-label="Previous period"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
-            <span class="info-slot" data-info="zoom"></span>
+            <label class="date-field adv"><span data-t>From</span> <input type="date" id="start"></label>
+            <label class="date-field adv"><span data-t>to</span> <input type="date" id="end"></label>
+            <button type="button" class="iconbtn adv" id="period-back" disabled data-t-title="Previous period" data-t-aria-label="Previous period"><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button>
+            <span class="info-slot adv" data-info="zoom"></span>
           </div>
           <div id="timeline"></div>
           <p class="period-note" id="period-note"></p>
@@ -156,18 +162,19 @@
   </div>
 
   <main id="analysis">
+    <div class="langs views in-page" role="group" data-t-aria-label="How much to show" aria-label="How much to show"><button type="button" data-view-mode="simple" aria-pressed="true" data-t>Simple</button><button type="button" data-view-mode="full" aria-pressed="false" data-t>Full</button></div>
     <section class="kpis" id="kpis" data-t-aria-label="Key portfolio metrics" aria-label="Key portfolio metrics"></section>
 
     <nav class="tabs" role="tablist" data-t-aria-label="Analysis sections" aria-label="Analysis sections" id="tabs">
-      <button type="button" role="tab" id="tabbtn-overview" aria-controls="tab-overview" data-tab="overview" data-t>Overview</button>
-      <button type="button" role="tab" id="tabbtn-risk" aria-controls="tab-risk" data-tab="risk" data-t>Risk</button>
-      <button type="button" role="tab" id="tabbtn-optimize" aria-controls="tab-optimize" data-tab="optimize" data-t>Optimize</button>
-      <button type="button" role="tab" id="tabbtn-backtest" aria-controls="tab-backtest" data-tab="backtest" data-t>Backtest</button>
-      <button type="button" role="tab" id="tabbtn-stress" aria-controls="tab-stress" data-tab="stress" data-t>Stress tests</button>
-      <button type="button" role="tab" id="tabbtn-factors" aria-controls="tab-factors" data-tab="factors" data-t>Factors</button>
-      <button type="button" role="tab" id="tabbtn-projection" aria-controls="tab-projection" data-tab="projection" data-t>Projection</button>
-      <button type="button" role="tab" id="tabbtn-holdings" aria-controls="tab-holdings" data-tab="holdings" data-t>Positions</button>
-      <button type="button" role="tab" id="tabbtn-details" aria-controls="tab-details" data-tab="details" data-t>All metrics</button>
+      <button type="button" role="tab" id="tabbtn-overview" aria-controls="tab-overview" data-tab="overview" data-t data-simple="Month by month">Overview</button>
+      <button type="button" role="tab" id="tabbtn-risk" aria-controls="tab-risk" data-tab="risk" data-t data-simple="Where the risk is">Risk</button>
+      <button type="button" role="tab" class="adv" id="tabbtn-optimize" aria-controls="tab-optimize" data-tab="optimize" data-t>Optimize</button>
+      <button type="button" role="tab" class="adv" id="tabbtn-backtest" aria-controls="tab-backtest" data-tab="backtest" data-t>Backtest</button>
+      <button type="button" role="tab" id="tabbtn-stress" aria-controls="tab-stress" data-tab="stress" data-t data-simple="In past crises">Stress tests</button>
+      <button type="button" role="tab" class="adv" id="tabbtn-factors" aria-controls="tab-factors" data-tab="factors" data-t>Factors</button>
+      <button type="button" role="tab" id="tabbtn-projection" aria-controls="tab-projection" data-tab="projection" data-t data-simple="What could happen">Projection</button>
+      <button type="button" role="tab" class="adv" id="tabbtn-holdings" aria-controls="tab-holdings" data-tab="holdings" data-t>Positions</button>
+      <button type="button" role="tab" class="adv" id="tabbtn-details" aria-controls="tab-details" data-tab="details" data-t>All metrics</button>
     </nav>
 
     <!-- Overview -->
@@ -193,38 +200,38 @@
     <section class="tabpanel" id="tab-risk" role="tabpanel" aria-labelledby="tabbtn-risk" hidden>
       <div class="split">
         <article class="block">
-          <header class="block-head"><div><h3><span data-t>Where the risk comes from</span> <span class="info-slot" data-info="risk_contribution"></span></h3><p class="takeaway" id="risk-say" data-guide="chart-risk" hidden></p><p class="block-note" id="dr-note"></p></div><div class="chart-tools"><span class="tools" data-chart="chart-risk"></span></div></header>
+          <header class="block-head"><div><h3><span data-t>Where the risk comes from</span> <span class="info-slot" data-info="risk_contribution"></span></h3><p class="takeaway" id="risk-say" data-guide="chart-risk" hidden></p><p class="block-note" id="dr-note"></p></div><div class="chart-tools"><span class="tools adv" data-chart="chart-risk"></span></div></header>
           <div class="legend" id="legend-risk"></div>
           <div class="chart auto" id="chart-risk"></div>
         </article>
-        <article class="block">
-          <header class="block-head"><div><h3><span data-t>Daily returns</span> <span class="info-slot" data-info="distribution"></span></h3><p class="takeaway" id="dist-say" data-guide="chart-dist" hidden></p><p class="block-note" id="dist-note"></p></div><div class="chart-tools"><span class="tools" data-chart="chart-dist"></span></div></header>
+        <article class="block adv">
+          <header class="block-head"><div><h3><span data-t>Daily returns</span> <span class="info-slot" data-info="distribution"></span></h3><p class="takeaway" id="dist-say" data-guide="chart-dist" hidden></p><p class="block-note" id="dist-note"></p></div><div class="chart-tools"><span class="tools adv" data-chart="chart-dist"></span></div></header>
           <div class="legend" id="legend-dist"></div>
           <div class="chart" id="chart-dist"></div>
         </article>
       </div>
-      <article class="block">
+      <article class="block adv">
         <header class="block-head"><div><h3><span data-t>Value at Risk models, tested day by day</span> <span class="info-slot" data-info="var_backtest"></span></h3><p class="takeaway" id="var-say" data-guide="chart-var" hidden></p><p class="block-note" id="var-note"></p></div>
           <div class="chart-tools">
             <label class="inline"><span data-t>Model</span> <select id="var-model"><option value="garch" selected>GARCH(1,1)</option><option value="ewma">EWMA</option><option value="historical" data-t>Historical</option><option value="gaussian" data-t>Gaussian</option></select></label>
             <label class="inline"><span data-t>Level</span> <select id="var-level"><option value="0.9">90%</option><option value="0.95">95%</option><option value="0.99">99%</option></select><span class="info-slot" data-info="var_level"></span></label>
-            <span class="tools" data-chart="chart-var"></span>
+            <span class="tools adv" data-chart="chart-var"></span>
           </div></header>
         <div class="legend" id="legend-var"></div>
         <div class="chart" id="chart-var"></div>
         <div class="table-scroll"><table class="data rows-click" id="var-table"></table></div>
       </article>
-      <article class="block">
+      <article class="block adv">
         <header class="block-head"><div><h3 id="rolling-title" data-t>How risk changed over time</h3><p class="takeaway" id="rolling-say" data-guide="chart-rolling" hidden></p><p class="block-note" id="rolling-note"></p></div>
           <div class="chart-tools">
             <div class="segmented" id="rolling-view" role="group" data-t-aria-label="Rolling metric" aria-label="Rolling metric"><button type="button" data-roll="vol" data-t>Volatility</button><button type="button" data-roll="sharpe" data-t>Sharpe ratio</button><button type="button" data-roll="beta" id="roll-beta">Beta</button><button type="button" data-roll="corr" id="roll-corr" data-t>Correlation</button></div>
             <label class="inline"><span data-t>Window</span> <select id="window"><option value="63" data-t>3 months</option><option value="126" data-t>6 months</option><option value="252" data-t>1 year</option></select><span class="info-slot" data-info="rolling_window"></span></label>
-            <span class="tools" data-chart="chart-rolling"></span>
+            <span class="tools adv" data-chart="chart-rolling"></span>
           </div></header>
         <div class="legend" id="legend-rolling"></div>
         <div class="chart" id="chart-rolling"></div>
       </article>
-      <article class="block">
+      <article class="block adv">
         <header class="block-head"><div><h3><span data-t>Correlation between assets</span> <span class="info-slot" data-info="correlation_matrix"></span></h3><p class="takeaway" id="corr-say" hidden></p><p class="block-note" data-t>Click a pair to see how its correlation changed over time.</p></div></header>
         <div class="table-scroll"><table class="heat corr" id="corr-table"></table></div>
       </article>
@@ -238,7 +245,7 @@
             <label class="inline"><span data-t>Covariance</span> <select id="estimator"><option value="ledoit_wolf">Ledoit-Wolf</option><option value="sample" data-t>Sample</option></select><span class="info-slot" data-info="ledoit_wolf"></span></label>
             <label class="inline"><span data-t>Max weight</span> <input type="number" id="max-weight" step="5" min="9" max="100"><span>%</span><span class="info-slot" data-info="max_weight"></span></label>
             <button type="button" class="btn small" id="frontier-reset" hidden data-t>Reset the view</button>
-            <span class="tools" data-chart="chart-frontier"></span>
+            <span class="tools adv" data-chart="chart-frontier"></span>
           </div></header>
         <div class="legend" id="legend-frontier"></div>
         <div class="chart tall" id="chart-frontier"></div>
@@ -259,7 +266,7 @@
           <div class="chart-tools">
             <label class="inline"><span data-t>Start from</span> <select id="bl-ref"><option value="current" data-t>your weights</option><option value="equal" data-t>equal weights</option></select></label>
             <label class="inline"><span data-t>Risk aversion</span> <input type="number" id="bl-delta" value="2.5" step="0.5" min="0.5" max="10"></label>
-            <span class="tools" data-chart="chart-bl"></span>
+            <span class="tools adv" data-chart="chart-bl"></span>
           </div></header>
         <div id="bl-views"></div>
         <button type="button" class="btn small" id="bl-add" data-t>Add a view</button>
@@ -277,19 +284,19 @@
             <label class="inline"><span data-t>Estimate on</span> <select id="bt-lookback"><option value="252" data-t>1 year</option><option value="504" selected data-t>2 years</option><option value="756" data-t>3 years</option></select></label>
             <label class="inline"><span data-t>Rebalance</span> <select id="bt-rebalance"><option value="monthly" selected data-t>monthly</option><option value="quarterly" data-t>quarterly</option></select></label>
             <label class="inline"><span data-t>Costs, basis points</span> <input type="number" id="bt-cost" value="10" min="0" max="200" step="5"></label>
-            <span class="tools" data-chart="chart-bt"></span>
+            <span class="tools adv" data-chart="chart-bt"></span>
           </div></header>
         <div class="legend" id="legend-bt"></div>
         <div class="chart tall" id="chart-bt"></div>
       </article>
       <article class="block">
-        <header class="block-head"><div><h3><span data-t>Can the data rank these rules?</span> <span class="info-slot" data-info="sharpe_bootstrap"></span></h3><p class="takeaway" id="ci-say" data-guide="chart-ci" hidden></p><p class="block-note" id="ci-note"></p></div><div class="chart-tools"><span class="tools" data-chart="chart-ci"></span></div></header>
+        <header class="block-head"><div><h3><span data-t>Can the data rank these rules?</span> <span class="info-slot" data-info="sharpe_bootstrap"></span></h3><p class="takeaway" id="ci-say" data-guide="chart-ci" hidden></p><p class="block-note" id="ci-note"></p></div><div class="chart-tools"><span class="tools adv" data-chart="chart-ci"></span></div></header>
         <div class="chart auto" id="chart-ci"></div>
         <div class="table-scroll"><table class="data" id="bt-table"></table></div>
       </article>
       <article class="block">
         <header class="block-head"><div><h3 data-t>The weights each rule chose</h3><p class="takeaway" id="btw-say" data-guide="chart-bt-weights" hidden></p></div>
-          <div class="chart-tools"><div class="segmented" id="bt-strategy" role="group" data-t-aria-label="Rule" aria-label="Rule"></div><span class="tools" data-chart="chart-bt-weights"></span></div></header>
+          <div class="chart-tools"><div class="segmented" id="bt-strategy" role="group" data-t-aria-label="Rule" aria-label="Rule"></div><span class="tools adv" data-chart="chart-bt-weights"></span></div></header>
         <div class="legend" id="legend-btw"></div>
         <div class="chart" id="chart-bt-weights"></div>
       </article>
@@ -298,14 +305,14 @@
     <!-- Stress tests -->
     <section class="tabpanel" id="tab-stress" role="tabpanel" aria-labelledby="tabbtn-stress" hidden>
       <article class="block">
-        <header class="block-head"><div><h3><span data-t>This mix in past crises</span> <span class="info-slot" data-info="stress"></span></h3><p class="takeaway" id="stress-say" data-guide="chart-stress" hidden></p><p class="block-note" id="stress-note"></p></div><div class="chart-tools"><span class="tools" data-chart="chart-stress"></span></div></header>
+        <header class="block-head"><div><h3><span data-t>This mix in past crises</span> <span class="info-slot" data-info="stress"></span></h3><p class="takeaway" id="stress-say" data-guide="chart-stress" hidden></p><p class="block-note" id="stress-note"></p></div><div class="chart-tools"><span class="tools adv" data-chart="chart-stress"></span></div></header>
         <div class="legend" id="legend-stress"></div>
         <div class="chart auto" id="chart-stress"></div>
       </article>
       <article class="block">
-        <header class="block-head"><div><h3 id="path-title" data-t>Day by day</h3><p class="takeaway" id="path-say" data-guide="chart-path" hidden></p><p class="block-note" id="path-note"></p></div><div class="chart-tools"><button type="button" class="iconbtn" id="path-prev" data-t-aria-label="Previous crisis"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button><button type="button" class="btn small" id="path-play"></button><button type="button" class="iconbtn" id="path-next" data-t-aria-label="Next crisis"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button><button type="button" class="btn small" id="path-zoom" data-t>Show on the main chart</button><span class="tools" data-chart="chart-path"></span></div></header>
+        <header class="block-head"><div><h3 id="path-title" data-t>Day by day</h3><p class="takeaway" id="path-say" data-guide="chart-path" hidden></p><p class="block-note" id="path-note"></p></div><div class="chart-tools"><button type="button" class="iconbtn" id="path-prev" data-t-aria-label="Previous crisis"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button><button type="button" class="btn small" id="path-play"></button><button type="button" class="iconbtn" id="path-next" data-t-aria-label="Next crisis"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button><button type="button" class="btn small" id="path-zoom" data-t>Show on the main chart</button><span class="tools adv" data-chart="chart-path"></span></div></header>
         <div class="chart" id="chart-path"></div>
-        <div class="table-scroll"><table class="data" id="stress-table"></table></div>
+        <div class="table-scroll adv"><table class="data" id="stress-table"></table></div>
       </article>
     </section>
 
@@ -313,7 +320,7 @@
     <section class="tabpanel" id="tab-factors" role="tabpanel" aria-labelledby="tabbtn-factors" hidden>
       <article class="block">
         <header class="block-head"><div><h3><span data-t>What drives the returns: Fama-French factors</span> <span class="info-slot" data-info="factors"></span></h3><p class="takeaway" id="factor-say" data-guide="chart-factors" hidden></p><p class="block-note" id="factor-note"></p></div>
-          <div class="chart-tools"><label class="inline"><span data-t>Factors</span> <select id="factor-region"><option value="us" data-t>United States</option><option value="developed" data-t>Developed markets</option></select></label><span class="tools" data-chart="chart-factors"></span></div></header>
+          <div class="chart-tools"><label class="inline"><span data-t>Factors</span> <select id="factor-region"><option value="us" data-t>United States</option><option value="developed" data-t>Developed markets</option></select></label><span class="tools adv" data-chart="chart-factors"></span></div></header>
         <div class="legend" id="legend-factors"></div>
         <div class="chart auto" id="chart-factors"></div>
         <div class="table-scroll"><table class="data" id="factor-table"></table></div>
@@ -323,15 +330,15 @@
     <!-- Projection -->
     <section class="tabpanel" id="tab-projection" role="tabpanel" aria-labelledby="tabbtn-projection" hidden>
       <article class="block">
-        <header class="block-head"><div><h3><span data-t>Monte Carlo projection</span> <span class="info-slot" data-info="monte_carlo"></span></h3><p class="takeaway" id="mc-say" data-guide="chart-mc" hidden></p><p class="block-note" id="mc-note"></p></div>
+        <header class="block-head"><div><h3><span data-t data-simple="What could happen from here">Monte Carlo projection</span> <span class="info-slot" data-info="monte_carlo"></span></h3><p class="takeaway" id="mc-say" data-guide="chart-mc" hidden></p><p class="block-note" id="mc-note"></p></div>
           <div class="chart-tools">
             <label class="inline"><span data-t>Invest</span> <input type="number" id="mc-amount" value="10000" min="1" step="1000"></label>
             <label class="inline"><span data-t>for</span> <select id="mc-years"><option value="1" data-t>1 year</option><option value="3" data-t>3 years</option><option value="5" data-t>5 years</option><option value="10" selected data-t>10 years</option><option value="20" data-t>20 years</option></select></label>
             <label class="inline"><span data-t>adding every month</span> <input type="number" id="mc-monthly" value="0" min="0" step="50"></label>
             <label class="inline"><span data-t>Goal</span> <input type="number" id="mc-goal" min="1" step="1000"></label>
-            <label class="inline"><span data-t>Method</span> <select id="mc-block"><option value="20" selected data-t>20-day blocks</option><option value="1" data-t>single days</option></select></label>
-            <button type="button" class="btn small" id="mc-play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span data-t>Simulate again</span></button>
-            <span class="tools" data-chart="chart-mc"></span>
+            <label class="inline adv"><span data-t>Method</span> <select id="mc-block"><option value="20" selected data-t>20-day blocks</option><option value="1" data-t>single days</option></select></label>
+            <button type="button" class="btn small adv" id="mc-play"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span data-t>Simulate again</span></button>
+            <span class="tools adv" data-chart="chart-mc"></span>
           </div></header>
         <div class="dial">
           <label for="mc-return"><span data-t>Expected return a year</span></label>
@@ -377,6 +384,11 @@
         <div id="methodology-list"></div>
       </section>
     </section>
+
+    <section class="deeper simple-only" aria-labelledby="deeper-title">
+      <div><h3 id="deeper-title" data-t>There is much more underneath</h3><p data-t>Optimized portfolios, backtests that never see the future, Value at Risk models, Fama-French factors, your own views and your real positions.</p></div>
+      <button type="button" class="btn solid" data-view-mode="full" data-t>Open the full analysis</button>
+    </section>
   </main>
 
   <footer class="footer">
@@ -385,24 +397,29 @@
     <p><span data-t>Personal project.</span> <span data-t>The views, code and opinions are my own and do not represent those of my current or past employers.</span> <a href="https://github.com/edoardoterra/portfolio-analyzer" target="_blank" rel="noopener" data-t>Code on GitHub</a>, <span data-t>MIT License.</span></p>
   </footer>
 
+  <nav class="dock" id="dock" data-t-aria-label="Parts of the page" aria-label="Parts of the page">
+    <button type="button" data-go="chart" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span data-t>Result</span></button>
+    <button type="button" data-go="mix"><svg class="icon" aria-hidden="true"><use href="#i-mix"/></svg><span data-t>Your mix</span></button>
+    <button type="button" data-go="analysis"><svg class="icon" aria-hidden="true"><use href="#i-look"/></svg><span data-t>Analysis</span></button>
+  </nav>
   <button type="button" class="btn to-mix" id="to-mix" hidden><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg><span data-t>Change the mix</span></button>
   <div class="popover" id="popover" role="dialog" aria-modal="false" hidden></div>
   <dialog class="sheet" id="table-dialog"><header><h3 id="table-title"></h3><button type="button" class="btn small" id="table-csv" data-t>Download CSV</button><button type="button" class="iconbtn" id="table-close" data-t-aria-label="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header><div class="table-scroll"><table class="data" id="table-body"></table></div></dialog>
   <dialog class="sheet gap-dialog" id="gap-dialog" aria-labelledby="gap-title"><header><svg class="icon" aria-hidden="true"><use href="#i-warn"/></svg><h3 id="gap-title"></h3><button type="button" class="iconbtn" id="gap-close" data-t-aria-label="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header><div class="gap-body" id="gap-body"></div></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/i18n.js?v=23c42f8c"></script>
-  <script src="js/format.js?v=23c42f8c"></script>
-  <script src="js/engine.js?v=23c42f8c"></script>
-  <script src="js/models.js?v=23c42f8c"></script>
-  <script src="js/info.js?v=23c42f8c"></script>
-  <script src="js/config.js?v=23c42f8c"></script>
-  <script src="js/live.js?v=23c42f8c"></script>
-  <script src="js/kit.js?v=23c42f8c"></script>
-  <script src="js/guide.js?v=23c42f8c"></script>
-  <script src="js/gaps.js?v=23c42f8c"></script>
-  <script src="js/sections.js?v=23c42f8c"></script>
-  <script src="js/sample-data.js?v=23c42f8c"></script>
-  <script src="js/app.js?v=23c42f8c"></script>
+  <script src="js/i18n.js?v=7ab4688b"></script>
+  <script src="js/format.js?v=7ab4688b"></script>
+  <script src="js/engine.js?v=7ab4688b"></script>
+  <script src="js/models.js?v=7ab4688b"></script>
+  <script src="js/info.js?v=7ab4688b"></script>
+  <script src="js/config.js?v=7ab4688b"></script>
+  <script src="js/live.js?v=7ab4688b"></script>
+  <script src="js/kit.js?v=7ab4688b"></script>
+  <script src="js/guide.js?v=7ab4688b"></script>
+  <script src="js/gaps.js?v=7ab4688b"></script>
+  <script src="js/sections.js?v=7ab4688b"></script>
+  <script src="js/sample-data.js?v=7ab4688b"></script>
+  <script src="js/app.js?v=7ab4688b"></script>
 </body>
 </html>
