@@ -811,7 +811,7 @@
             const bg = ctx.createLinearGradient(g.zero, 0, x === g.zero ? x + 1 : x, 0); bg.addColorStop(0, F.alpha(c, 0.55)); bg.addColorStop(1, c); ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(Math.min(x, g.zero), y, Math.max(1.5, Math.abs(x - g.zero)), bh, pos ? [0, 4, 4, 0] : [4, 0, 0, 4]); ctx.fill(); if (q === 0) end = x;
             if (s.drag && s.drag.mark === m.id) { ctx.globalAlpha = this.markAlpha(m); ctx.fillStyle = surf; ctx.beginPath(); ctx.roundRect(x - 5, y - 3, 10, bh + 6, 5); ctx.fill(); ctx.fillStyle = ink; ctx.beginPath(); ctx.roundRect(x - 3, y - 1, 6, bh + 2, 3); ctx.fill(); }
           } else if (m.type === "interval") {
-            const xa = X(m, "lo"), xb = X(m, "hi"); if (xa === null) continue; ctx.fillStyle = F.alpha(c, 0.3); ctx.beginPath(); ctx.roundRect(xa, mid - 5, Math.max(2, xb - xa), 10, 5); ctx.fill();
+            const xa = X(m, "lo"), xb = X(m, "hi"); if (xa === null) continue; ctx.fillStyle = F.alpha(c, 0.42); ctx.beginPath(); ctx.roundRect(xa, mid - 5, Math.max(2, xb - xa), 10, 5); ctx.fill();
           } else if (m.type === "link") {
             const xa = X(m, "lo"), xb = X(m, "hi"); if (xa === null) continue; ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(xa, mid); ctx.lineTo(xb, mid); ctx.stroke();
           } else if (m.type === "point") {

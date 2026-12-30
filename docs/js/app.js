@@ -147,7 +147,6 @@
   // -------------------------------------------------------------- startup
   function start() {
     const hs = readHash();
-    applyTheme(F.store.get("pa-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
     I.set(hs.lang || I.preferred(F.store.get("pa-lang"))).then(() => {
       stage = new Kit.Plot($("chart-growth"), { time: true, legend: $("legend-growth") });
       timeline = new Kit.Timeline($("timeline"), { onInput: (r) => setRange(r, true), onChange: () => settle(), onEvent: (ev) => showDates(ev.start, ev.end) });
@@ -691,7 +690,8 @@
   }
 
   // ------------------------------------------------------------- controls
-  function applyTheme(t) { document.documentElement.dataset.theme = t; document.querySelector('meta[name="theme-color"]').content = "#0c1a2e"; }
+  /* The page is always black; "light" is only for the paper of the PDF. */
+  function applyTheme(t) { document.documentElement.dataset.theme = t; }
   function translated() { // after a language change
     for (const b of $("langs").children) b.setAttribute("aria-pressed", String(b.dataset.lang === I.lang()));
     I.applyStatic(); for (const b of document.querySelectorAll("[data-years]")) { const n = +b.dataset.years; const text = n === 1 ? T("1 year") : T("{n} years", { n }); b.setAttribute("aria-label", text); b.replaceChildren(el("span", { class: "long", text }), el("span", { class: "short", text: T("{n}y", { n }) })); }
@@ -719,7 +719,6 @@
     $("to-mix").addEventListener("click", () => scrollTo({ top: 0, behavior: F.reducedMotion ? "auto" : "smooth" }));
     new IntersectionObserver((list) => { $("to-mix").hidden = list[list.length - 1].isIntersecting; }).observe($("stage")); // the last entry is the current one
     new IntersectionObserver((list) => { $("change").classList.toggle("away", list[list.length - 1].intersectionRatio < 0.35); }, { threshold: [0, 0.35, 0.7] }).observe(stage.host); // then it follows the reader
-    $("theme-toggle").addEventListener("click", () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; F.store.set("pa-theme", t); smoothly(() => { applyTheme(t); Kit.refreshAll(); if (last) S.render(state.tab, last, "none"); }); });
     on("base-currency", setBase);
     $("refresh").addEventListener("click", refresh);
     on("plan-amount", (v) => setAmount(Number(v) || 0)); on("plan-monthly", setMonthly); $("real-money").addEventListener("change", (e) => setReal(e.target.checked));
@@ -777,8 +776,7 @@
   /* What the tabs may use. */
   const A = {
     state, charts, infoButton, fillInfo, toast, nav, showDates, setWeights, loadWeights, markPreset, compute, renderStage, assetColor, assetDash, frontier, writeHash, isPriceIndex, addAsset, buildWeights,
-    cash, setAmount, setMonthly, setReal, setBase, inflationPace, removeAsset, goWithout,
- slide, release, rememberMix,
+    cash, setAmount, setMonthly, setReal, setBase, inflationPace, removeAsset, goWithout, slide, release, rememberMix,
     loadDataset, universe, activeWeights, get dataset() { return dataset; }, get last() { return last; }, rerender: (how) => renderTab(state.tab, how || "morph")
   };
   start();

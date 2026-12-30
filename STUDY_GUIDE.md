@@ -243,7 +243,7 @@ Plain JavaScript, no libraries and no build step: what is in `docs/` is what the
 - **Before and now.** Every change of the mix first stores the old one (`rememberMix`). The old mix is simulated on the same dates as the new, so the comparison and the dotted line stay correct even when a new asset shortens the history.
 - **Speed.** While a slider or the timeline is moving, `compute` runs in *light* mode: what is on screen, once per frame, without the optimizers. When the movement ends, everything else follows. The full analysis of four assets over ten years took 17 ms in the test environment.
 - **Languages** (`i18n.js`). The English text is the key: `T("Worst fall")` returns the text in the current language. Numbers and dates follow (decimal comma, month names). A new language is one file in `js/lang/`, and the test says which texts are missing.
-- **Color.** Assets take the eight colors of a palette checked for color blindness on both backgrounds, always in the same order; from the ninth on, lines are dashed. The portfolio is always the text color, and the blue-violet accent is only for things you can operate.
+- **Color.** The page is black. Assets take the eight colors of a palette checked for color blindness on that background and on the white of the PDF, always in the same order; from the ninth on, lines are dashed. The portfolio is always the text color, and the blue-violet accent is only for things you can operate.
 - Asset names come from data files, so they are inserted with `textContent`, never as HTML.
 - With `prefers-reduced-motion`, nothing moves by itself.
 

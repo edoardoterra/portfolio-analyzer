@@ -1,15 +1,15 @@
 /* Portfolio Analyzer - styles.
 
-   Design: a trading display on top of a research note. The first screen is one
-   instrument on deep navy: the mix on the left, its history in the middle, and
-   the timeline that sets the period of every number below. Everything after it is
-   paper: hairlines instead of cards, tables that can be read.
+   Design: a trading display on black. The first screen is one instrument: the mix
+   on the left, its history in the middle, and the timeline that sets the period of
+   every number below. What follows is a research note on the same black: hairlines
+   instead of cards, tables that can be read.
 
    Type: IBM Plex Sans for the instrument and the data, Newsreader for the one
    sentence that sums up the portfolio and for section titles.
    Color: assets use a colorblind-checked categorical palette, in fixed order.
    The portfolio is always ink. Blue-violet is only for things you can operate.
-   The stage always uses the dark tokens; the paper follows the theme.
+   The page is always black. The light tokens are only for the PDF, printed on white.
 */
 
 @font-face { font-family: "Plex"; src: url("../vendor/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
@@ -32,19 +32,18 @@
   --shadow: 0 8px 28px rgba(12, 26, 46, .16), 0 1px 3px rgba(12, 26, 46, .12);
   --page: clamp(1rem, 2.6vw, 2.25rem);
 }
-:root[data-theme="dark"], .stage {
+:root[data-theme="dark"] {
+  --surface: #000000; --sunk: #0c0e12; --raised: #15181e;
   color-scheme: dark;
-  --ink: #edf2f9; --ink-2: #a5b3c7; --ink-3: #75849b;
-  --grid: #1c2c44; --axis: #3f516b; --hover: #18283f; --rule: #263750;
-  --accent: #a3adff; --accent-ink: #0c1a2e; --accent-soft: #222f57;
+  --ink: #f2f4f8; --ink-2: #a9b1bf; --ink-3: #7a8393;
+  --grid: #1c2028; --axis: #454d5b; --hover: #1a1e26; --rule: #2a303a;
+  --accent: #a3adff; --accent-ink: #000000; --accent-soft: #1d2349;
   --up: #4fce84; --down: #ff8080; --warn: #f0b44a;
-  --div-neg: #eb6263; --div-mid: #1b2a40; --div-pos: #338ced;
-  --cloud-1: #263a62; --cloud-2: #98a4ff;
+  --div-neg: #eb6263; --div-mid: #1b1f27; --div-pos: #338ced;
+  --cloud-1: #222c52; --cloud-2: #98a4ff;
   --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
   --shadow: 0 10px 32px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4);
 }
-:root[data-theme="dark"] { --surface: #101c2e; --sunk: #0c1626; --raised: #17263c; }
-.stage { --surface: #0c1a2e; --sunk: #091525; --raised: #15253d; }
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 3.5rem; }
@@ -340,6 +339,7 @@ span.short { display: none; } /* the short label of a control, shown when there 
 
 /* --------------------------------------------------------------- paper */
 main { padding: 0 var(--page) 3rem; max-width: 100rem; margin: 0 auto; }
+.kpis { border-top: 1px solid var(--rule); }
 .kpis { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); border-bottom: 1px solid var(--rule); }
 .kpi { padding: 1.1rem .9rem 1rem; border-left: 1px solid var(--grid); min-width: 0; }
 .kpi:first-child { border-left: 0; padding-left: 0; }
@@ -434,9 +434,9 @@ table { border-collapse: collapse; font-size: .875rem; }
 .popover .mine { padding: .5rem .65rem; border-radius: 6px; background: var(--accent-soft); font-size: .9375rem; }
 .popover .mine b { font-weight: 600; }
 .popover p + p { margin-top: .5rem; }
-.sheet { width: min(64rem, calc(100vw - 2rem)); max-height: 85vh; padding: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
-.sheet::backdrop { background: rgba(6, 14, 26, .55); }
-.sheet header { position: sticky; top: 0; display: flex; align-items: center; gap: .6rem; padding: .9rem 1.1rem; background: var(--surface); border-bottom: 1px solid var(--rule); z-index: 1; }
+.sheet { width: min(64rem, calc(100vw - 2rem)); max-height: 85vh; padding: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--raised); color: var(--ink); box-shadow: var(--shadow); }
+.sheet::backdrop { background: rgba(0, 0, 0, .68); }
+.sheet header { position: sticky; top: 0; display: flex; align-items: center; gap: .6rem; padding: .9rem 1.1rem; background: var(--raised); border-bottom: 1px solid var(--rule); z-index: 1; }
 .sheet h3 { flex: 1; font: 500 1.25rem/1.3 var(--serif); }
 .sheet .table-scroll { margin: 0; padding: .25rem 1.1rem 1.1rem; }
 /* Missing data (gaps.js). */
@@ -458,8 +458,7 @@ table { border-collapse: collapse; font-size: .875rem; }
 .gap-dialog[open]::backdrop { animation: fade-in .24s; }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(.75rem); } }
 @keyframes fade-in { from { opacity: 0; } }
-.toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); z-index: 70; max-width: calc(100vw - 2rem); padding: .65rem 1rem; border: 1px solid #5d739a; border-radius: 8px; background: #22365a; color: #fff; font-size: .875rem; box-shadow: var(--shadow); }
-:root[data-theme="dark"] .toast { background: #edf2f9; color: #0c1a2e; border-color: transparent; }
+.toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); z-index: 70; max-width: calc(100vw - 2rem); padding: .65rem 1rem; border-radius: 8px; background: #f2f4f8; color: #000; font-size: .875rem; box-shadow: var(--shadow); }
 
 /* one chart on the whole screen */
 .expanded { position: fixed !important; inset: 0; z-index: 40; margin: 0; padding: 1.25rem var(--page); background: var(--surface); overflow: auto; border: 0; display: flex; flex-direction: column; }
@@ -564,7 +563,7 @@ body.has-expanded { overflow: hidden; }
 
 /* --------------------------------------------------------------- print */
 /* The PDF report. app.js sets "printing" on <body> before it prints, so that the canvases are
-   drawn again at the width of the paper, on white, whatever the theme. */
+   drawn again at the width of the paper, on white. */
 @page { margin: 14mm; }
 .printing { width: 182mm; --page: 0px; font-size: 11pt; }
 .printing :is(.topright, .markets, .to-mix, .gesture-hint, .change, .guide-open, .takeaway .textlink, .rail > :not(.weights, .mixbar), .asset > :is(.spark, .remove, .asset-price, input), .chart-tools, .segmented, .period, .tabs, .info-slot, .kpi .info, .notice, .legend-hint, .footer, .toast, .popover, .skip, #bl-block) { display: none !important; }
@@ -573,7 +572,6 @@ body.has-expanded { overflow: hidden; }
 .printing .weights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 1.5rem; margin: .5rem 0 0; }
 .printing .asset { grid-template-columns: minmax(0, 1fr) 4rem; padding: .15rem 0; }
 .printing .asset-weight input { background: none; border: 0; min-height: 0; padding-block: 0; }
-.printing .stage { --surface: #fff; --ink: #0f1f38; --ink-2: #4c5d77; --ink-3: #7f8da3; --grid: #e6eaf0; --axis: #b3bdcb; --rule: #d5dbe4; color-scheme: light; }
 .printing .assumptions select { appearance: none; background: none; }
 .printing .split { grid-template-columns: minmax(0, 1fr) !important; }
 .printing .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }

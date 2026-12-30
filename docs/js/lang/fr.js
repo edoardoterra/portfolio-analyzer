@@ -3,7 +3,7 @@ window.PA_LANG = window.PA_LANG || {};
 window.PA_LANG.fr = {
   ui: {
     // first screen
-    "Developed by": "Développé par", "Skip to results": "Aller aux résultats", "Language": "Langue", "Switch between light and dark": "Passer du thème clair au thème sombre",
+    "Developed by": "Développé par", "Skip to results": "Aller aux résultats", "Language": "Langue",
     "These prices are simulated: this copy of the page is not connected to live data.": "Ces prix sont simulés : cette copie de la page n'est pas reliée aux données réelles.",
     "Live prices are not available right now, so this page shows simulated ones.": "Les prix réels sont indisponibles pour le moment : la page en affiche des simulés.",
     "Your portfolio": "Votre portefeuille", "{n} of {max}": "{n} sur {max}", "Add an asset": "Ajouter un titre", "Add an asset: name or ticker": "Ajouter un titre : nom ou ticker",

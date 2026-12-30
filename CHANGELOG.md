@@ -21,6 +21,7 @@ All notable changes to this project. Versions follow [semantic versioning](https
 - The cloud of random mixes is coloured by return per unit of risk. Pointing at a stacked chart lights up one asset.
 
 ### Dashboard
+- The page is black, always: the light theme and its switch are gone. Only the PDF stays on white paper.
 - **Refresh data** at the top looks for new prices at once and says how it went.
 - The header no longer runs off the screen between 560 and 780 pixels, or on very small phones.
 

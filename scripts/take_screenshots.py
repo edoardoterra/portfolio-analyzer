@@ -26,7 +26,7 @@ def main() -> int:
     args = parser.parse_args()
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme="light", device_scale_factor=2)
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=2)
         page.add_init_script("localStorage.setItem('pa-hint', '1')")  # no first-visit hint in the pictures
         page.goto(args.url + MIX)
         page.wait_for_selector("body.ready", timeout=60_000)

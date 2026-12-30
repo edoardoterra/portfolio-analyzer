@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Portfolio Analyzer: live risk, return and optimization</title>
   <meta name="description" content="Build a portfolio from 150+ real tickers and see how it really behaves: risk and return, out-of-sample backtests, VaR model tests, stress tests, Fama-French factors, Black-Litterman and Monte Carlo. English, Italian and French.">
-  <meta name="theme-color" content="#0c1a2e">
+  <meta name="theme-color" content="#000000">
   <link rel="canonical" href="https://edoardoterra.github.io/portfolio-analyzer/">
   <link rel="preload" href="vendor/fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="vendor/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -14,8 +14,8 @@
   <meta property="og:description" content="Live portfolio analytics in the browser: risk, return, optimization and Monte Carlo on real market data.">
   <meta property="og:image" content="https://edoardoterra.github.io/portfolio-analyzer/assets/social.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c1a2e'/%3E%3Cpath d='M6 23l6-7 5 4 9-11' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=c07d816d">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000'/%3E%3Cpath d='M6 23l6-7 5 4 9-11' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css?v=1fdba0f9">
 </head>
 <body>
   <svg width="0" height="0" class="sprite" aria-hidden="true"><defs>
@@ -32,7 +32,6 @@
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 3.5v4.2h-4.2"/></symbol>
     <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4.5L21 19.5H3zM12 10.5v4M12 17v.2"/></symbol>
-    <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
     <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 2.5a9.7 9.7 0 0 0-3.07 18.9c.49.09.66-.21.66-.47v-1.65c-2.7.59-3.27-1.3-3.27-1.3-.44-1.12-1.08-1.42-1.08-1.42-.88-.6.07-.59.07-.59.98.07 1.49 1 1.49 1 .87 1.49 2.28 1.06 2.83.81.09-.63.34-1.06.62-1.3-2.15-.25-4.42-1.08-4.42-4.8 0-1.06.38-1.93 1-2.6-.1-.25-.43-1.24.1-2.58 0 0 .81-.26 2.66.99a9.2 9.2 0 0 1 4.84 0c1.85-1.25 2.66-.99 2.66-.99.53 1.34.2 2.33.1 2.58.62.67 1 1.54 1 2.6 0 3.73-2.28 4.55-4.44 4.79.35.3.66.9.66 1.81v2.68c0 .26.17.57.67.47A9.7 9.7 0 0 0 12 2.5z"/></symbol>
   </defs></svg>
   <a class="skip" href="#analysis" data-t>Skip to results</a>
@@ -52,7 +51,6 @@
           <button type="button" data-lang="it" aria-label="IT, Italiano" title="Italiano">IT</button>
           <button type="button" data-lang="fr" aria-label="FR, Français" title="Français">FR</button>
         </div>
-        <button type="button" class="iconbtn" id="theme-toggle" data-t-aria-label="Switch between light and dark" data-t-title="Switch between light and dark"><svg class="icon" aria-hidden="true"><use href="#i-theme"/></svg></button>
         <a class="iconbtn" id="repo-link" href="https://github.com/edoardoterra/portfolio-analyzer" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg></a>
       </div>
     </header>
@@ -393,18 +391,18 @@
   <dialog class="sheet gap-dialog" id="gap-dialog" aria-labelledby="gap-title"><header><svg class="icon" aria-hidden="true"><use href="#i-warn"/></svg><h3 id="gap-title"></h3><button type="button" class="iconbtn" id="gap-close" data-t-aria-label="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header><div class="gap-body" id="gap-body"></div></dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/i18n.js?v=c07d816d"></script>
-  <script src="js/format.js?v=c07d816d"></script>
-  <script src="js/engine.js?v=c07d816d"></script>
-  <script src="js/models.js?v=c07d816d"></script>
-  <script src="js/info.js?v=c07d816d"></script>
-  <script src="js/config.js?v=c07d816d"></script>
-  <script src="js/live.js?v=c07d816d"></script>
-  <script src="js/kit.js?v=c07d816d"></script>
-  <script src="js/guide.js?v=c07d816d"></script>
-  <script src="js/gaps.js?v=c07d816d"></script>
-  <script src="js/sections.js?v=c07d816d"></script>
-  <script src="js/sample-data.js?v=c07d816d"></script>
-  <script src="js/app.js?v=c07d816d"></script>
+  <script src="js/i18n.js?v=1fdba0f9"></script>
+  <script src="js/format.js?v=1fdba0f9"></script>
+  <script src="js/engine.js?v=1fdba0f9"></script>
+  <script src="js/models.js?v=1fdba0f9"></script>
+  <script src="js/info.js?v=1fdba0f9"></script>
+  <script src="js/config.js?v=1fdba0f9"></script>
+  <script src="js/live.js?v=1fdba0f9"></script>
+  <script src="js/kit.js?v=1fdba0f9"></script>
+  <script src="js/guide.js?v=1fdba0f9"></script>
+  <script src="js/gaps.js?v=1fdba0f9"></script>
+  <script src="js/sections.js?v=1fdba0f9"></script>
+  <script src="js/sample-data.js?v=1fdba0f9"></script>
+  <script src="js/app.js?v=1fdba0f9"></script>
 </body>
 </html>

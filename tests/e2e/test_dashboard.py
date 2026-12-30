@@ -163,7 +163,7 @@ def test_nothing_overflows_at_any_width(new_page, server, lang):
         page.set_viewport_size({"width": width, "height": 800})
         page.wait_for_timeout(120)
         assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, width
-        edge = page.evaluate("document.querySelector('#theme-toggle').getBoundingClientRect().right")
+        edge = page.evaluate("document.querySelector('#langs').getBoundingClientRect().right")
         assert edge <= width, width  # the switches of the header stay on screen
 
 
@@ -843,12 +843,11 @@ def test_the_pdf_report_is_light_and_the_page_comes_back(new_page, server):
     assert page.is_hidden("#chart-stress")
 
 
-def test_theme_toggle(new_page, server):
-    page = new_page(color_scheme="light")
+def test_the_page_is_always_black(new_page, server):
+    page = new_page(color_scheme="light")  # whatever the system prefers
     open_dashboard(page, server)
-    assert page.evaluate("document.documentElement.dataset.theme") == "light"
-    page.click("#theme-toggle")
-    page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
+    for part in ("body", ".stage"):
+        assert page.evaluate("s => getComputedStyle(document.querySelector(s)).backgroundColor", part) == "rgb(0, 0, 0)"
 
 
 def test_falls_back_to_sample_data(new_page, server):
